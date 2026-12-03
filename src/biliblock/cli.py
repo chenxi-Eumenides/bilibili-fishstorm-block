@@ -477,6 +477,12 @@ def _add_collector_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--collector", default="bilibili", help="采集器名称")
     p.add_argument("--max-main-pages", type=int, default=None, help="默认取 risk.yaml")
     p.add_argument("--max-reply-pages", type=int, default=None, help="默认取 risk.yaml")
+    p.add_argument(
+        "--max-total-main-pages",
+        type=int,
+        default=None,
+        help="单视频累计主评论页上限；默认取 risk.yaml（1 页即采样完成）",
+    )
     p.add_argument("--no-replies", action="store_true", help="不抓楼中楼")
     p.add_argument("--mode", type=int, default=3, choices=(2, 3), help="2=时间序 3=热度序")
     p.add_argument("--cookie-file", help="可选，PiliPlus 导出的登录信息 JSON")

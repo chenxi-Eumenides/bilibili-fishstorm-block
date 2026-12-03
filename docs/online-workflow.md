@@ -32,8 +32,10 @@
 - 每天 100 个新视频：50 热门 + 50 Issue；未用完的 Issue 名额不转给热门。
 - 续跑不占 100 名额，但消耗请求预算。
 - 每个视频约 1 页主评论 + 每个有回复的主评论 1 页楼中楼 ≈ 20–21 次请求。
-- `max_requests_per_run: 2000`，100 个视频约需 2000–2100 次请求（50–55 分钟）。
-- 预算耗尽时停止，剩余视频保持 queued/partial，次日继续。
+- `max_total_main_pages_per_video: 1`：抓满 1 页即视为采样完成，不再续跑；
+  只有风控或预算中断才保持 partial，次日继续。
+- `max_requests_per_run: 2500`，100 个视频约需 2100 次请求（约 55 分钟）。
+- 预算耗尽时停止，剩余视频保持 queued，次日继续。
 
 如果每天 100 个经常跑不完，优先调 `config/risk.yaml` 的 `max_requests_per_run` 到 3000（约 75 分钟），而不是缩短请求间隔。
 
@@ -113,7 +115,7 @@ Issue Form 的标签固定为 `video-request`，字段：
 |---|---|---|
 | `stop_reason=risk_control:-412` | 出口 IP 被风控 | 接受本次部分数据；次日重试；必要时手动 Cookie |
 | `-352` / `-799` | 频率/签名/IP | 停止，不重试；检查是否误改间隔 |
-| 预算耗尽 | 100 个视频超过 2000 请求 | 调大 `max_requests_per_run` 或减少每日数量 |
+| 预算耗尽 | 100 个视频超过 2500 请求 | 调大 `max_requests_per_run` 或减少每日数量 |
 | data push 失败 | 并发或远端更新 | 不做 force push；下次运行基于最新 data 重试 |
 | Release 已存在 | 同日重跑 | `gh release upload --clobber` 覆盖资产 |
 | 数据库过大 | 历史积累 | VACUUM、缩短保留期、压平 data 历史 |

@@ -248,7 +248,7 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 - 单 worker 顺序请求，全局最小间隔 1.5s（`config/risk.yaml`，命令行不能调小）。
 - 每个视频设页数上限（默认主评论 40 页、楼中楼 40 页），每次运行设总请求预算。
 - 普通网络错误按 `risk.yaml` 的 `retry` 有限退避；`-352` / `-412` / `-799` **立即停止**当前批次并记录，不做同次重试。
-- 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。
+- 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。达到单视频累计页上限（默认 1 页）视为采样完成，不再续跑，避免 partial 堆积。
 - 新鲜度窗口：`videos.last_checked_at` + `--min-interval-hours`，窗口内跳过，避免重复抓取。
 - 日志只输出 bvid、页数、条数、耗时、错误码，禁止输出 Cookie、原始响应、评论文本。
 

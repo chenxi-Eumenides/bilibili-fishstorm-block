@@ -24,6 +24,7 @@ class BilibiliCollector:
         cookie: str = "",
         max_main_pages: int | None = None,
         max_reply_pages: int | None = None,
+        max_total_main_pages: int | None = None,
         include_replies: bool = True,
         mode: int = 3,
         policy: RiskPolicy | None = None,
@@ -33,6 +34,11 @@ class BilibiliCollector:
         self.auth_mode = "cookie" if cookie else "anonymous"
         self.max_main_pages = max_main_pages or self.policy.max_main_pages
         self.max_reply_pages = max_reply_pages or self.policy.max_reply_pages
+        self.max_total_main_pages = (
+            max_total_main_pages
+            if max_total_main_pages is not None
+            else self.policy.max_total_main_pages
+        )
         self.include_replies = include_replies
         self.mode = mode
         self.progress = progress
@@ -46,6 +52,7 @@ class BilibiliCollector:
             bvid,
             max_main_pages=self.max_main_pages,
             max_reply_pages=self.max_reply_pages,
+            max_total_main_pages=self.max_total_main_pages,
             sleep=0.0,
             include_replies=self.include_replies,
             mode=self.mode,

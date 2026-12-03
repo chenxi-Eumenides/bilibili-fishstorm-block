@@ -266,6 +266,7 @@ def collect_video(
     aid: int | None = None,
     max_main_pages: int = 40,
     max_reply_pages: int = 40,
+    max_total_main_pages: int | None = None,
     sleep: float = 1.5,
     include_replies: bool = True,
     mode: int = 3,
@@ -289,6 +290,9 @@ def collect_video(
       checkpoint 抛出的异常向上传播（不被当作采集错误吞掉）；
     - max_main_pages 是本次调用新增主评论页数上限，达到时 stop_reason="page_limit"，
       游标保留，可下次继续；
+    - max_total_main_pages 是单视频累计主评论页上限；达到后主评论视为采样完成
+      （stop_reason="sample_limit"），只继续处理已有楼中楼，不再续跑主评论；
+      用于防止每日 1 页导致 partial 无限累积；None 表示不限制；
     - max_reply_pages 是每个根评论累计（跨运行）的楼中楼页数上限；
     - 主评论完成（main_done）且 roots 为空（或 include_replies=False）时 reached_end=True；
       若游标已全部完成，直接返回空 collection，不发任何请求。
@@ -340,6 +344,15 @@ def collect_video(
         # ---- 主评论分页（续跑时从 main_offset 继续，不重抓已完成页）----
         pages_this_run = 0
         while not cur["main_done"]:
+            if (
+                max_total_main_pages is not None
+                and cur["main_pages_total"] >= max_total_main_pages
+            ):
+                # 达到单视频累计页上限：视为采样完成，只处理已登记的楼中楼
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+                collection.stop_reason = "sample_limit"
+                break
             if pages_this_run >= max_main_pages:
                 collection.stop_reason = "page_limit"
                 break

@@ -253,3 +253,52 @@ def test_checkpoint_called_once_per_page() -> None:
     assert checkpoints[-1]["main_done"] is True
     assert checkpoints[-1]["roots"] == []
     assert result.cursor["roots"] == []
+
+
+def test_max_total_main_pages_marks_sample_complete() -> None:
+    """累计页上限达到后不再请求主评论，视为采样完成。"""
+    page1 = make_main_payload(
+        [make_root_reply(300100001, "3001", "第一页评论")],
+        is_end=False,
+        next_offset="OFFSET-2",
+    )
+    client = FakeClient([page1])
+
+    collection = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_total_main_pages=1,
+    )
+
+    assert len(client.calls) == 1
+    assert collection.stop_reason == "sample_limit"
+    assert collection.reached_end is True
+    assert collection.cursor["main_done"] is True
+    assert collection.cursor["main_pages_total"] == 1
+
+
+def test_max_total_main_pages_already_reached_returns_without_request() -> None:
+    cursor = {
+        "main_done": False,
+        "main_offset": "OFFSET-2",
+        "main_pages_total": 1,
+        "roots": [],
+    }
+    client = FakeClient([])
+
+    collection = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        cursor=cursor,
+        max_total_main_pages=1,
+    )
+
+    assert client.calls == []
+    assert collection.reached_end is True
+    assert collection.stop_reason == "sample_limit"

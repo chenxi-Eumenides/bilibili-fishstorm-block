@@ -5,7 +5,11 @@
 min_interval_seconds: 1.5
 
 # 单次运行的请求总数上限，超出立即停止并保留已采集数据。
-max_requests_per_run: 2000
+max_requests_per_run: 2500
+
+# 单个视频累计主评论页上限：达到即视为采样完成（不再续跑）。
+# 防止每天 1 页导致 partial 无限累积；风控中断仍会续跑。
+max_total_main_pages_per_video: 1
 
 # 新鲜度窗口：同一视频在该时间内不重复采集（--queued 默认使用）。
 freshness_hours: 48

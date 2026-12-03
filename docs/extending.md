@@ -99,6 +99,7 @@ formatter 不做过滤、不改判定；是否包含 `uncertain`/`allow` 由 ser
 |---|---|
 | `min_interval_seconds` | 两次请求的最小间隔；只能调大，不能调小 |
 | `max_requests_per_run` | 单次运行请求预算，超出停止并保留数据 |
+| `max_total_main_pages_per_video` | 单视频累计主评论页上限，达到即采样完成 |
 | `freshness_hours` | 同视频新鲜度窗口（默认 48h），`run --queued` 使用 |
 | `max_main_pages_per_video` | 单视频主评论页数上限 |
 | `max_reply_pages_per_root` | 单个主评论的楼中楼页数上限 |
