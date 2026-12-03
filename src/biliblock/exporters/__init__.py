@@ -14,25 +14,25 @@ from .piliplus import format_piliplus as _format_piliplus
 __all__ = ["format_canonical", "format_csv", "format_piliplus"]
 
 
-@register_exporter("piliplus", "piliplus-blackMids.json")
+@register_exporter("piliplus", software="piliplus", extension=".json")
 def export_piliplus(rows, **_kwargs) -> bytes:
     """PiliPlus 本地黑名单：纯 int JSON 数组。"""
     return _format_piliplus([row["uid"] for row in rows])
 
 
-@register_exporter("csv", "uids.csv")
+@register_exporter("csv", software="biliblock", extension=".csv")
 def export_csv(rows, **_kwargs) -> bytes:
     """CSV：便于人工审阅与其他工具消费。"""
     return _format_csv(rows)
 
 
-@register_exporter("canonical", "canonical.json")
+@register_exporter("canonical", software="biliblock", extension=".json")
 def export_canonical(rows, *, generated_at: str, rule_version: str, **_kwargs) -> bytes:
     """canonical JSON：带 schema 版本与规则版本，供扩展格式使用。"""
     return _format_canonical(rows, generated_at=generated_at, rule_version=rule_version)
 
 
-@register_exporter("piliplus-new", "piliplus-new.json")
+@register_exporter("piliplus-new", software="piliplus", extension=".json", suffix="_new")
 def export_piliplus_new(rows, *, new_rows=None, **_kwargs) -> bytes:
     """本次新发现的 UID（26 小时内首次出现），便于每日增量导入。"""
     return _format_piliplus([row["uid"] for row in (new_rows or [])])

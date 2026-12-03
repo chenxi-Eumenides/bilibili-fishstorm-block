@@ -49,11 +49,25 @@ ExporterFn = Callable[..., bytes]
 
 @dataclass(frozen=True)
 class Exporter:
-    """一个导出格式：名称、默认文件名、格式化函数。"""
+    """一个导出格式。
+
+    - required_filename 非空：目标软件强制要求的文件名，直接使用；
+    - 否则按 ``{software}_blocklist_{date}{suffix}{extension}`` 生成。
+    """
 
     name: str
-    filename: str
+    software: str
+    extension: str
     fn: ExporterFn
+    required_filename: str | None = None
+    suffix: str = ""
+
+
+def exporter_filename(spec: Exporter, *, date: str) -> str:
+    """按格式要求生成文件名。"""
+    if spec.required_filename:
+        return spec.required_filename
+    return f"{spec.software}_blocklist_{date}{spec.suffix}{spec.extension}"
 
 
 _COLLECTORS: dict[str, Callable[..., Collector]] = {}
@@ -85,13 +99,30 @@ def register_scorer(name: str) -> Callable[[Callable[..., Scorer]], Callable[...
     return deco
 
 
-def register_exporter(name: str, filename: str) -> Callable[[ExporterFn], ExporterFn]:
-    """注册导出格式及其默认文件名；重名直接报错。"""
+def register_exporter(
+    name: str,
+    *,
+    software: str,
+    extension: str,
+    required_filename: str | None = None,
+    suffix: str = "",
+) -> Callable[[ExporterFn], ExporterFn]:
+    """注册导出格式。
+
+    文件名规则：required_filename 优先；否则 {software}_blocklist_{date}{suffix}{extension}。
+    """
 
     def deco(fn: ExporterFn) -> ExporterFn:
         if name in _EXPORTERS:
             raise ValueError(f"exporter 已注册: {name}")
-        _EXPORTERS[name] = Exporter(name=name, filename=filename, fn=fn)
+        _EXPORTERS[name] = Exporter(
+            name=name,
+            software=software,
+            extension=extension,
+            fn=fn,
+            required_filename=required_filename,
+            suffix=suffix,
+        )
         return fn
 
     return deco

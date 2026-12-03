@@ -11,7 +11,7 @@ from pathlib import Path
 from . import exporters as _exporters  # noqa: F401  触发导出器注册
 from . import repository as repo
 from .domain import VideoCollection
-from .registry import Collector, Scorer, get_exporter
+from .registry import Collector, Scorer, exporter_filename, get_exporter
 
 
 def _status_of(collection: VideoCollection) -> str:
@@ -168,6 +168,7 @@ def export_all(
     out.mkdir(parents=True, exist_ok=True)
 
     generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    export_date = time.strftime("%Y-%m-%d", time.gmtime())
     new_rows = _new_rows(selected)
     files: dict[str, str] = {}
     for name in formats:
@@ -178,7 +179,7 @@ def export_all(
             rule_version=rule_version,
             new_rows=new_rows,
         )
-        path = out / spec.filename
+        path = out / exporter_filename(spec, date=export_date)
         path.write_bytes(payload)
         files[name] = str(path)
 

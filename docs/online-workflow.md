@@ -88,10 +88,10 @@ Issue Form 标题 `[申诉] `，只填 UID：
 
 - tag：`daily-YYYY-MM-DD`；同日重跑用 `gh release upload --clobber`。
 - 资产：
-  - `piliplus-blackMids.json`（**全量** block，主文件）
-  - `piliplus-new.json`（最近 26 小时新增，可选增量）
-  - `uids.csv`（全量）
-  - `canonical.json`（全量）
+  - `piliplus_blocklist_YYYY-MM-DD.json`（**全量** block，主文件）
+  - `piliplus_blocklist_YYYY-MM-DD_new.json`（最近 26 小时新增，可选增量）
+  - `biliblock_blocklist_YYYY-MM-DD.csv`（全量）
+  - `biliblock_blocklist_YYYY-MM-DD.json`（全量 canonical）
 - 不上传 SQLite；数据库只在 data 分支。
 - Release 说明包含：
   - 本次运行：热门新发现、处理队列、新增账号/评论、失败数

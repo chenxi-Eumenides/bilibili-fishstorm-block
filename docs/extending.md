@@ -83,10 +83,13 @@ class ClusterScorer:
 ```python
 from biliblock.registry import register_exporter
 
-@register_exporter("myclient")
+@register_exporter("myclient", software="myclient", extension=".json")
 def format_myclient(rows, **kwargs) -> bytes:
     ...
 ```
+
+如果目标软件强制要求固定文件名，用 `required_filename="xxx.json"`；否则文件名自动为
+`<software>_blocklist_<导出日期><suffix><extension>`。
 
 输入行字段：`uid, verdict, score, first_seen_at, last_seen_at, source_bvids, overridden`。
 formatter 不做过滤、不改判定；是否包含 `uncertain`/`allow` 由 service 决定。

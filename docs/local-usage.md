@@ -87,10 +87,10 @@ uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 
 | 文件 | 说明 |
 |---|---|
-| `piliplus-blackMids.json` | 纯 int JSON 数组，PiliPlus 本地黑名单直接导入（合并去重） |
-| `piliplus-new.json` | 最近 26 小时首次出现的新增 UID |
-| `uids.csv` | uid、判定、分数、首次/最近发现、来源 BV |
-| `canonical.json` | 带 schema 版本与规则版本，供其他工具扩展 |
+| `piliplus_blocklist_YYYY-MM-DD.json` | 纯 int JSON 数组，PiliPlus 本地黑名单直接导入（合并去重） |
+| `piliplus_blocklist_YYYY-MM-DD_new.json` | 最近 26 小时首次出现的新增 UID |
+| `biliblock_blocklist_YYYY-MM-DD.csv` | uid、判定、分数、首次/最近发现、来源 BV |
+| `biliblock_blocklist_YYYY-MM-DD.json` | 带 schema 版本与规则版本，供其他工具扩展 |
 
 导出只包含 UID 与聚合元数据，不包含昵称、签名、评论原文。
 

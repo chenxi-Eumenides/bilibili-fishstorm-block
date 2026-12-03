@@ -141,8 +141,8 @@ jobs:
             echo "### 导出"
             echo "- 全量屏蔽 UID：$(jq -r '.export.selected // 0' /tmp/daily.json)"
             echo "- 本次新增 UID：$(jq -r '.export.new_selected // 0' /tmp/daily.json)"
-            echo "- 主文件：\`piliplus-blackMids.json\`（全量，PiliPlus 直接导入）"
-            echo "- 增量文件：\`piliplus-new.json\`（最近 26 小时新增，可选）"
+            echo "- 主文件：\`piliplus_blocklist_<日期>.json\`（全量，PiliPlus 直接导入）"
+            echo "- 增量文件：\`piliplus_blocklist_<日期>_new.json\`（最近 26 小时新增，可选）"
             echo
             echo "### 累计总量"
             echo "- 账号：$(jq -r '.totals.accounts // 0' /tmp/daily.json)"

@@ -73,13 +73,19 @@ def test_end_to_end_service(tmp_path: Path) -> None:
         formats=["piliplus", "csv", "canonical", "piliplus-new"],
     )
     assert exported["selected"] == 1
-    data = json.loads((outdir / "piliplus-blackMids.json").read_text())
+    files = exported["files"]
+    data = json.loads(Path(files["piliplus"]).read_text())
     assert data == [1001]
-    assert json.loads((outdir / "piliplus-new.json").read_text()) == [1001]
-    assert (outdir / "uids.csv").exists()
-    canonical = json.loads((outdir / "canonical.json").read_text())
+    assert json.loads(Path(files["piliplus-new"]).read_text()) == [1001]
+    assert Path(files["csv"]).exists()
+    canonical = json.loads(Path(files["canonical"]).read_text())
     assert canonical["accounts"][0]["uid"] == 1001
     assert canonical["rule_version"] == ruleset.version
+    # 文件名：软件名_blocklist_导出日期
+    assert Path(files["piliplus"]).name.startswith("piliplus_blocklist_")
+    assert Path(files["piliplus-new"]).name.endswith("_new.json")
+    assert Path(files["csv"]).name.startswith("biliblock_blocklist_")
+    assert Path(files["canonical"]).name.startswith("biliblock_blocklist_")
 
 
 def test_uncertain_not_exported_by_default(tmp_path: Path) -> None:
@@ -99,7 +105,7 @@ def test_uncertain_not_exported_by_default(tmp_path: Path) -> None:
     outdir = tmp_path / "dist"
     exported = export_all(conn, rule_version=ruleset.version, outdir=outdir, formats=["piliplus"])
     assert exported["selected"] == 0
-    assert json.loads((outdir / "piliplus-blackMids.json").read_text()) == []
+    assert json.loads(Path(exported["files"]["piliplus"]).read_text()) == []
 
 
 def test_repeated_collection_is_idempotent(tmp_path: Path) -> None:

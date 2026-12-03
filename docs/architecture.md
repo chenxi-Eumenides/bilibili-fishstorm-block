@@ -99,7 +99,7 @@ sequenceDiagram
 │   ├── exporters/
 │   │   ├── piliplus.py         # 纯 int JSON 数组
 │   │   ├── canonical.py        # uids.json
-│   │   └── csv.py              # uids.csv
+│   │   └── csv.py              # CSV
 ├── docs/
 │   ├── architecture.md         # 本文件
 │   └── feasibility.md          # API/格式调研结论
@@ -325,10 +325,10 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 
 发布策略（未来）：
 
-- `piliplus-blackMids.json`：全量，PiliPlus 直接导入。
-- `piliplus-new.json`：本次新增（对比上一版全量 block 集合）。
-- `uids.csv`：人工审阅 / 其他工具。
-- `canonical.json`：扩展格式的源数据。
+- `piliplus_blocklist_YYYY-MM-DD.json`：全量，PiliPlus 直接导入。
+- `piliplus_blocklist_YYYY-MM-DD_new.json`：本次新增。
+- `biliblock_blocklist_YYYY-MM-DD.csv`：人工审阅 / 其他工具。
+- `biliblock_blocklist_YYYY-MM-DD.json`：canonical 源数据。
 - `biliblock.sqlite3`：完整数据库快照（可选，供研究者）。
 - `sampling-report.json`：每个视频的采样完整度、错误码。
 - Release tag：`daily-YYYY-MM-DD`；同日重跑用 `daily-YYYY-MM-DD.N`。
