@@ -46,7 +46,7 @@ uv run python -m biliblock run --queued --limit 50 --min-interval-hours 48
 uv run python -m biliblock override --uid 123456 --decision block --reason "人工复核确认"
 # 误判放行（不会再出现在导出中）
 uv run python -m biliblock override --uid 123456 --decision allow --reason "正常用户"
-# 申诉：立即移出名单，累计 3 次永久排除
+# 申诉：仅对当前名单中的 UID 计数，下一次发布生效；累计 3 次永久排除
 uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 ```
 

@@ -208,7 +208,8 @@ CREATE TABLE appeals (
   count     INTEGER NOT NULL DEFAULT 0,
   first_at  TEXT NOT NULL,
   last_at   TEXT NOT NULL,
-  permanent INTEGER NOT NULL DEFAULT 0   -- count >= 3 时置 1
+  permanent INTEGER NOT NULL DEFAULT 0,  -- count >= 3 时置 1
+  pending   INTEGER NOT NULL DEFAULT 0   -- 下一次每日导出时移出，导出后清零
 );
 
 -- 运行记录

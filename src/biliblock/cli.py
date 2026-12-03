@@ -470,6 +470,8 @@ def cmd_daily(args) -> int:
         conn, rule_version=ruleset.version, outdir=args.outdir,
         formats=formats, include_uncertain=False,
     )
+    # 发布完成后清除临时申诉标记：本次已移出，下次允许重新加入
+    summary["appeals_cleared"] = repo.clear_pending_appeals(conn)
     summary["totals"] = repo.database_stats(conn, ruleset.version)
     print(json.dumps(summary, ensure_ascii=False))
     conn.close()
@@ -477,12 +479,9 @@ def cmd_daily(args) -> int:
 
 
 def cmd_appeal(args) -> int:
-    """记录申诉：立即从当前导出移出；累计 3 次永久排除。"""
+    """记录申诉：仅当前在名单中的 UID 计数，下一次发布生效。"""
     conn, ruleset = _open(args)
-    rows = repo.export_rows(conn, ruleset.version)
-    was_listed = any(row["uid"] == args.uid and row["verdict"] == "block" for row in rows)
-    result = repo.record_appeal(conn, args.uid)
-    result["was_listed"] = was_listed
+    result = repo.appeal_if_listed(conn, args.uid, rule_version=ruleset.version)
     print(json.dumps(result, ensure_ascii=False))
     conn.close()
     return 0

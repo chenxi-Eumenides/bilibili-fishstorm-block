@@ -25,8 +25,7 @@ _CHUNK = 500
 # 评分引擎取用的最大评论条数（最近优先）
 _MAX_SCORING_COMMENTS = 20
 
-# 申诉：最近 N 小时内从导出名单移除；累计 N 次后永久排除
-_APPEAL_WINDOW_HOURS = 24
+# 申诉：累计 N 次后永久排除；每次记录后在下一次导出移出（pending）
 _APPEAL_PERMANENT_COUNT = 3
 
 # list_due_videos 的默认状态集：排除 in_progress / blocked
@@ -696,29 +695,48 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
     appeals = {
         int(row["uid"]): {
             "count": int(row["count"]),
-            "last_at": row["last_at"],
             "permanent": bool(row["permanent"]),
+            "pending": bool(row["pending"]),
         }
-        for row in conn.execute("SELECT uid, count, last_at, permanent FROM appeals")
+        for row in conn.execute("SELECT uid, count, permanent, pending FROM appeals")
     }
     if appeals:
-        cutoff = (_parse_iso(now) - timedelta(hours=_APPEAL_WINDOW_HOURS)).strftime(_ISO_FMT)
-        out = [
-            item
-            for item in out
-            if not _appeal_suppressed(appeals.get(item["uid"]), cutoff)
-        ]
+        out = [item for item in out if not _appeal_suppressed(appeals.get(item["uid"]))]
     return out
 
 
-def _appeal_suppressed(appeal: dict | None, cutoff: str) -> bool:
+def _appeal_suppressed(appeal: dict | None) -> bool:
     """判断某 UID 是否因申诉被排除。"""
     if not appeal:
         return False
-    if appeal["permanent"] or appeal["count"] >= _APPEAL_PERMANENT_COUNT:
-        return True
-    last_at = appeal["last_at"]
-    return bool(last_at) and last_at > cutoff
+    return appeal["permanent"] or appeal["pending"] or appeal["count"] >= _APPEAL_PERMANENT_COUNT
+
+
+def appeal_if_listed(
+    conn: sqlite3.Connection, uid: int, *, rule_version: str, at: str | None = None
+) -> dict:
+    """仅当 UID 当前确实在导出名单中时，才记录一次申诉。
+
+    - 不在名单中：不计数、不改库；
+    - 在名单中：计数 +1，下一次导出/发布时生效；
+    - 累计 >= 3 次永久排除。
+    """
+    rows = export_rows(conn, rule_version)
+    if not any(row["uid"] == uid and row["verdict"] == "block" for row in rows):
+        current = conn.execute(
+            "SELECT uid, count, permanent FROM appeals WHERE uid = ?", (uid,)
+        ).fetchone()
+        return {
+            "uid": uid,
+            "recorded": False,
+            "reason": "not_listed",
+            "count": int(current["count"]) if current else 0,
+            "permanent": bool(current["permanent"]) if current else False,
+        }
+    result = record_appeal(conn, uid, at=at)
+    result["recorded"] = True
+    result["was_listed"] = True
+    return result
 
 
 def record_appeal(conn: sqlite3.Connection, uid: int, *, at: str | None = None) -> dict:
@@ -731,18 +749,21 @@ def record_appeal(conn: sqlite3.Connection, uid: int, *, at: str | None = None) 
     now = at or utcnow()
     conn.execute(
         """
-        INSERT INTO appeals (uid, count, first_at, last_at, permanent)
-        VALUES (?, 1, ?, ?, 0)
+        INSERT INTO appeals (uid, count, first_at, last_at, permanent, pending)
+        VALUES (?, 1, ?, ?, 0, 1)
         ON CONFLICT(uid) DO UPDATE SET
           count = count + 1,
           last_at = excluded.last_at,
+          pending = 1,
           permanent = CASE WHEN count + 1 >= ? THEN 1 ELSE permanent END
         """,
         (uid, now, now, _APPEAL_PERMANENT_COUNT),
     )
     conn.commit()
     row = conn.execute(
-        "SELECT uid, count, first_at, last_at, permanent FROM appeals WHERE uid = ?", (uid,)
+        "SELECT uid, count, first_at, last_at, permanent, pending "
+        "FROM appeals WHERE uid = ?",
+        (uid,),
     ).fetchone()
     return {
         "uid": int(row["uid"]),
@@ -750,8 +771,18 @@ def record_appeal(conn: sqlite3.Connection, uid: int, *, at: str | None = None) 
         "first_at": row["first_at"],
         "last_at": row["last_at"],
         "permanent": bool(row["permanent"]),
-        "window_hours": _APPEAL_WINDOW_HOURS,
+        "pending": bool(row["pending"]),
     }
+
+
+def clear_pending_appeals(conn: sqlite3.Connection) -> int:
+    """每日发布完成后清除临时申诉标记，使 UID 后续可以重新加入。
+
+    永久排除（permanent=1）不受影响。
+    """
+    cursor = conn.execute("UPDATE appeals SET pending = 0 WHERE pending = 1")
+    conn.commit()
+    return cursor.rowcount
 
 
 def database_stats(conn: sqlite3.Connection, rule_version: str) -> dict:

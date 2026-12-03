@@ -82,13 +82,14 @@ CREATE TABLE IF NOT EXISTS manual_overrides (
 );
 
 -- 申诉记录：不参与评分，只在导出时过滤。
--- count >= 3 永久排除；否则最近 24 小时内从名单移除，过期后允许再次加入。
+-- pending=1：下一次每日导出时移出，导出后清除；count >= 3 永久排除。
 CREATE TABLE IF NOT EXISTS appeals (
   uid       INTEGER PRIMARY KEY,
   count     INTEGER NOT NULL DEFAULT 0,
   first_at  TEXT NOT NULL,
   last_at   TEXT NOT NULL,
-  permanent INTEGER NOT NULL DEFAULT 0
+  permanent INTEGER NOT NULL DEFAULT 0,
+  pending   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS runs (

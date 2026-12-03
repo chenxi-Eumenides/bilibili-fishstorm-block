@@ -16,6 +16,8 @@ from biliblock import db
 from biliblock.domain import AccountRecord, CommentRecord, VideoCollection
 from biliblock.repository import (
     accounts_for_scoring,
+    appeal_if_listed,
+    clear_pending_appeals,
     count_requests_since,
     export_rows,
     finish_run,
@@ -764,27 +766,46 @@ def test_appeal_temporary_then_permanent(conn: sqlite3.Connection) -> None:
     first = record_appeal(conn, 1)
     assert first["count"] == 1
     assert first["permanent"] is False
-    assert export_rows(conn, RULE_VERSION) == []  # 24h 内立即移出
+    assert first["pending"] is True
+    assert export_rows(conn, RULE_VERSION) == []  # 下一次导出时移出
 
-    # 模拟窗口过期：应允许再次加入
-    conn.execute("UPDATE appeals SET last_at = '2000-01-01T00:00:00Z' WHERE uid = 1")
-    conn.commit()
+    # 模拟一次发布完成：清除临时标记，应允许再次加入
+    assert clear_pending_appeals(conn) == 1
     assert [r["uid"] for r in export_rows(conn, RULE_VERSION)] == [1]
 
     second = record_appeal(conn, 1)
     assert second["count"] == 2
     assert export_rows(conn, RULE_VERSION) == []
+    clear_pending_appeals(conn)
 
     third = record_appeal(conn, 1)
     assert third["count"] == 3
     assert third["permanent"] is True
-    # 永久排除：即使窗口过期也不返回
-    conn.execute("UPDATE appeals SET last_at = '2000-01-01T00:00:00Z' WHERE uid = 1")
-    conn.commit()
+    # 永久排除：清除 pending 也不返回
+    clear_pending_appeals(conn)
     assert export_rows(conn, RULE_VERSION) == []
 
 
-def test_appeal_unknown_uid_is_allowed(conn: sqlite3.Connection) -> None:
-    result = record_appeal(conn, 999999)
-    assert result["count"] == 1
+def test_appeal_only_counts_when_listed(conn: sqlite3.Connection) -> None:
+    save_collection(
+        conn,
+        run_id="run-1",
+        collection=_collection(accounts={1: _account(1)}, comments=[]),
+    )
+    save_verdict(conn, uid=1, rule_version=RULE_VERSION, score=42, verdict="block", matched=[])
+
+    # 不在名单中：不计数
+    missing = appeal_if_listed(conn, 999999, rule_version=RULE_VERSION)
+    assert missing["recorded"] is False
+    assert missing["count"] == 0
+
+    # 在名单中：计数一次，并立即影响后续导出（下一次发布生效）
+    first = appeal_if_listed(conn, 1, rule_version=RULE_VERSION)
+    assert first["recorded"] is True
+    assert first["count"] == 1
     assert export_rows(conn, RULE_VERSION) == []
+
+    # 已被移出：再次申诉不计入次数
+    again = appeal_if_listed(conn, 1, rule_version=RULE_VERSION)
+    assert again["recorded"] is False
+    assert again["count"] == 1

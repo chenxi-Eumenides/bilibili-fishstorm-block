@@ -35,4 +35,6 @@ jobs:
             --description "已永久排除" --force >/dev/null 2>&1 || true
           gh label create "appeal:invalid" --color "5319E7" \
             --description "申诉 UID 无效" --force >/dev/null 2>&1 || true
+          gh label create "appeal:not-listed" --color "EDEDED" \
+            --description "UID 不在名单中，未计数" --force >/dev/null 2>&1 || true
           echo "labels ready"

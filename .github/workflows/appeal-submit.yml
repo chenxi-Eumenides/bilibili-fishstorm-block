@@ -76,25 +76,6 @@ jobs:
           bash scripts/data_branch.sh commit "$RUNNER_TEMP/data" \
             "appeal #${{ github.event.issue.number }}: uid ${{ steps.uid.outputs.value }}"
 
-      - name: 立即刷新当前 Release 名单
-        if: steps.uid.outputs.found == 'true'
-        env:
-          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          uv run python -m biliblock --db "$DB_PATH" export \
-            --outdir "$RUNNER_TEMP/dist" \
-            --formats piliplus,csv,canonical,piliplus-new
-          tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')"
-          if [ -n "$tag" ]; then
-            gh release upload "$tag" "$RUNNER_TEMP/dist/"* --clobber
-            echo "updated release: $tag" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "no release to update" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: 未找到 UID 时回复
         if: steps.uid.outputs.found != 'true'
         env:
@@ -116,28 +97,27 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           set -euo pipefail
-          for label in "appeal:removed" "appeal:permanent"; do
+          for label in "appeal:removed" "appeal:permanent" "appeal:not-listed"; do
             gh label create "$label" --force >/dev/null 2>&1 || true
           done
 
           uid="$(jq -r '.uid' /tmp/appeal.json)"
+          recorded="$(jq -r '.recorded' /tmp/appeal.json)"
           count="$(jq -r '.count' /tmp/appeal.json)"
           permanent="$(jq -r '.permanent' /tmp/appeal.json)"
-          listed="$(jq -r '.was_listed' /tmp/appeal.json)"
 
-          if [ "$permanent" = "true" ]; then
-            action="已永久排除，后续扫描不会再加入"
+          if [ "$recorded" != "true" ]; then
+            action="该 UID 不在当前名单中，未记录本次申诉"
+            label="appeal:not-listed"
+          elif [ "$permanent" = "true" ]; then
+            action="已记录第 3 次申诉：永久排除，下一次发布生效"
             label="appeal:permanent"
-          elif [ "$listed" = "true" ]; then
-            action="已从当前名单移除（24 小时内有效）"
-            label="appeal:removed"
           else
-            action="该 UID 当前不在名单中，已记录申诉"
+            action="已记录申诉：将在下一次发布中移出（24 小时内有效）"
             label="appeal:removed"
           fi
 
-          body="$(printf '### 申诉结果\n\n- UID：`%s`\n- 处理：%s\n- 申诉次数：%s / 3\n\n%s\n\n> 第 1、2 次只临时移除；后续扫描再次命中会重新加入。第 3 次起永久排除。\n' \
-            "$uid" "$action" "$count" \
-            "如果这是第 3 次申诉，将不再加入名单。")"
+          body="$(printf '### 申诉结果\n\n- UID：`%s`\n- 处理：%s\n- 已记录次数：%s / 3\n\n> 只有当前已在名单中的 UID 才会被移除并计数；移除在**下一次发布**中生效。\n> 第 1、2 次仅临时移出，后续扫描再次命中会重新加入；第 3 次起永久排除。\n' \
+            "$uid" "$action" "$count")"
           gh issue comment "$ISSUE_NUMBER" --body "$body"
           gh issue edit "$ISSUE_NUMBER" --add-label "$label"

@@ -28,25 +28,31 @@ _VIDEOS_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("check_count", "ALTER TABLE videos ADD COLUMN check_count INTEGER NOT NULL DEFAULT 0"),
 )
 
+_APPEALS_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("pending", "ALTER TABLE appeals ADD COLUMN pending INTEGER NOT NULL DEFAULT 0"),
+)
+
 
 def utcnow() -> str:
     """当前 UTC 时间，格式统一为 ``2026-01-02T03:04:05Z``。"""
     return datetime.now(UTC).strftime(TIME_FORMAT)
 
 
-def _migrate_videos(conn: sqlite3.Connection) -> None:
-    """给旧库的 videos 表补齐新增列（幂等：已有列跳过）。
-
-    ``CREATE TABLE IF NOT EXISTS`` 不会修改已存在的旧表，
-    因此新库在 schema.sql 里直接建全，旧库在这里逐列 ALTER TABLE 补齐。
-    表尚不存在（全新库）时什么都不做，交给 schema.sql 建表。
-    """
-    existing = {row[1] for row in conn.execute("PRAGMA table_info(videos)")}
+def _migrate_table(
+    conn: sqlite3.Connection, table: str, migrations: tuple[tuple[str, str], ...]
+) -> None:
+    """给旧库的指定表补齐新增列（幂等：已有列跳过）。"""
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     if not existing:
         return
-    for column, ddl in _VIDEOS_MIGRATIONS:
+    for column, ddl in migrations:
         if column not in existing:
             conn.execute(ddl)
+
+
+def _migrate_videos(conn: sqlite3.Connection) -> None:
+    """给旧库的 videos 表补齐新增列（幂等：已有列跳过）。"""
+    _migrate_table(conn, "videos", _VIDEOS_MIGRATIONS)
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
@@ -64,6 +70,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     _migrate_videos(conn)
+    _migrate_table(conn, "appeals", _APPEALS_MIGRATIONS)
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     conn.commit()
     return conn
