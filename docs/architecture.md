@@ -353,10 +353,9 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 | Workflow | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff / mypy / pytest |
-| `issue-submit.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
+| `issue-router.yml` | `issues: opened` | `issues: write`, `contents: write` | 按标签/标题路由到视频入队或 UID 申诉；每个 Issue 一条运行 |
 | `daily-bili.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
 | `manual-cookie-bili.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
-| `appeal-submit.yml` | `issues: opened`（标签 `appeal`） | `issues: write`, `contents: write` | UID 申诉：立即移出，3 次永久排除 |
 
 安全约束：
 

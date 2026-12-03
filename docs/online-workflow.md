@@ -7,8 +7,7 @@
 | 文件 | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
-| `issue-submit.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
-| `appeal-submit.yml` | Issue opened（`appeal`） | `contents: write`, `issues: write` | 提交 UID 立即移出名单，累计 3 次永久排除 |
+| `issue-router.yml` | Issue opened | `contents: write`, `issues: write` | 按标签/标题路由：视频提交入队；UID 申诉处理并回评。每个 Issue 只产生一条运行 |
 | `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
 | `manual-cookie-bili.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
 
