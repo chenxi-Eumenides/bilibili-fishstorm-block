@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           # Issue Form 的 "### UID" 下一行优先；找不到再取正文里第一个 4~20 位数字
           TARGET_UID="$(printf '%s\n' "$ISSUE_BODY" | awk '
-            tolower($0) ~ /^### *uid/ { found = 1; next }
+            tolower($0) ~ /^###.*uid/ { found = 1; next }
             found && NF { print; exit }
           ')"
           if ! printf '%s' "$TARGET_UID" | grep -qE '^[0-9]{4,20}$'; then
