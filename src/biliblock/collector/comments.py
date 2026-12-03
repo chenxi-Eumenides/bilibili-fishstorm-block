@@ -16,6 +16,7 @@ from collections.abc import Callable
 from ..domain import AccountRecord, CommentRecord, ReplyPage, VideoCollection
 from ..protocols import JsonClient
 from ..scoring import norm_level, norm_uid
+from .bv import bvid_to_aid
 from .client import BiliError, BiliRiskControl
 
 _MAIN_URL = "https://api.bilibili.com/x/v2/reply/main"
@@ -42,7 +43,15 @@ def _as_int(value: object) -> int | None:
 
 
 def resolve_aid(client: JsonClient, bvid: str) -> int:
-    """BV 号转 av 号（oid）。解析失败抛 BiliError。"""
+    """BV 号转 av 号（oid）。
+
+    优先用纯算法转换：机房 IP 访问 view 接口常被 412 拦截，而评论接口正常；
+    非标准 BV 号才回退到 view 接口。解析失败抛 BiliError。
+    """
+    try:
+        return bvid_to_aid(bvid)
+    except ValueError:
+        pass
     payload = client.get_json(_VIEW_URL, {"bvid": bvid})
     data = payload.get("data") or {}
     aid = data.get("aid") if isinstance(data, dict) else None
