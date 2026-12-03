@@ -323,7 +323,21 @@ def cmd_enqueue(args) -> int:
             continue
         existing = repo.get_video(conn, bvid)
         if existing is not None:
-            rejected.append({"bvid": bvid, "reason": "duplicate", "status": existing["status"]})
+            # 已存在（例如热门先入队）：把首个 Issue 绑定到该视频，完成后仍能回评
+            linked = False
+            if (
+                args.issue_number
+                and existing.get("issue_number") is None
+                and existing["status"] != "complete"
+            ):
+                repo.upsert_video(conn, bvid=bvid, issue_number=args.issue_number)
+                linked = True
+            rejected.append({
+                "bvid": bvid,
+                "reason": "duplicate",
+                "status": existing["status"],
+                "linked": linked,
+            })
             continue
         if args.daily_quota and used >= args.daily_quota:
             rejected.append({"bvid": bvid, "reason": "quota_exceeded"})
