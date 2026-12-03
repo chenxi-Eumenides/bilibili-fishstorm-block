@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,7 +41,8 @@ class RetryPolicy:
 
 @dataclass(frozen=True)
 class RiskPolicy:
-    min_interval: float = 1.5
+    min_interval: float = 1.0
+    jitter: float = 0.3
     max_requests_per_run: int = 2000
     max_main_pages: int = 40
     max_reply_pages: int = 40
@@ -66,6 +68,13 @@ def load_risk_policy(path: str | Path = DEFAULT_RISK_PATH) -> RiskPolicy:
             raise ValueError(f"{p}: {key} 必须是正数")
         return float(value)
 
+    def non_negative_float(key: str, default: float) -> float:
+        """取非负浮点配置，非法时抛 ValueError。"""
+        value = raw.get(key, default)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{p}: {key} 必须是非负数")
+        return float(value)
+
     def positive_int(key: str, default: int) -> int:
         """取正整数配置，非法时抛 ValueError。"""
         value = raw.get(key, default)
@@ -84,7 +93,8 @@ def load_risk_policy(path: str | Path = DEFAULT_RISK_PATH) -> RiskPolicy:
 
     stop_codes = tuple(int(x) for x in raw.get("stop_codes", [-352, -412, -799]))
     return RiskPolicy(
-        min_interval=positive_float("min_interval_seconds", 1.5),
+        min_interval=positive_float("min_interval_seconds", 1.0),
+        jitter=non_negative_float("jitter_seconds", 0.3),
         max_requests_per_run=positive_int("max_requests_per_run", 2000),
         max_main_pages=positive_int("max_main_pages_per_video", 40),
         max_reply_pages=positive_int("max_reply_pages_per_root", 40),
@@ -96,26 +106,32 @@ def load_risk_policy(path: str | Path = DEFAULT_RISK_PATH) -> RiskPolicy:
 
 
 class RateLimiter:
-    """保证任意两次请求之间至少间隔 min_interval 秒。"""
+    """保证两次请求之间的间隔约为 min_interval ± jitter 秒。"""
 
     def __init__(
         self,
         min_interval: float,
         *,
+        jitter: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.min_interval = min_interval
+        self.jitter = jitter
         self._clock = clock
         self._sleep = sleep
         self._last: float | None = None
 
     def wait(self) -> None:
-        """确保距上次请求已过 min_interval 秒。"""
+        """确保距上次请求已过 min_interval ± jitter 秒（下限 0.1 秒）。"""
+        target = self.min_interval
+        if self.jitter > 0:
+            target += random.uniform(-self.jitter, self.jitter)
+        target = max(0.1, target)
         if self._last is not None:
             elapsed = self._clock() - self._last
-            if elapsed < self.min_interval:
-                self._sleep(self.min_interval - elapsed)
+            if elapsed < target:
+                self._sleep(target - elapsed)
         self._last = self._clock()
 
 
@@ -147,7 +163,7 @@ class GuardedClient:
 
     def __init__(self, client: JsonClient, policy: RiskPolicy) -> None:
         self._client = client
-        self._limiter = RateLimiter(policy.min_interval)
+        self._limiter = RateLimiter(policy.min_interval, jitter=policy.jitter)
         self._budget = RequestBudget(policy.max_requests_per_run)
 
     def get_json(self, url: str, params: Params) -> dict:

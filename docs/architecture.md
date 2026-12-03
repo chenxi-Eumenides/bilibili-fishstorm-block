@@ -255,7 +255,7 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 
 ### 请求策略
 
-- 单 worker 顺序请求，全局最小间隔 1.5s（`config/risk.yaml`，命令行不能调小）。
+- 单 worker 顺序请求，全局间隔 1.0s ± 0.3s（`config/risk.yaml`，命令行不能调小）。
 - 每个视频设页数上限（默认主评论 40 页、楼中楼 40 页），每次运行设总请求预算。
 - 普通网络错误按 `risk.yaml` 的 `retry` 有限退避；`-352` / `-412` / `-799` **立即停止**当前批次并记录，不做同次重试。
 - 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。达到单视频累计页上限（默认 1 页）视为采样完成，不再续跑，避免 partial 堆积。
@@ -340,7 +340,6 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 | Workflow | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff / mypy / pytest |
-| `probe-bili.yml` | 手动 | 只读 | 1 视频 1 页，验证 Actions 出口 IP |
 | `issue-submit.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
 | `daily-bili.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
 | `manual-cookie-bili.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
@@ -384,7 +383,7 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 - [x] `data` 分支脚本（`scripts/data_branch.sh`）
 - [x] issue / daily / manual-cookie workflow
 - [x] Release 自动发布
-- [ ] 创建远程仓库并跑通 probe / daily
+- [x] 创建远程仓库并跑通 daily
 - [ ] 7–9 分复核流程（当前决定：不处理可疑层）
 - [x] 免责声明与容量评估文档
 

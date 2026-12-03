@@ -7,7 +7,6 @@
 | 文件 | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
-| `probe-bili.yml` | 手动 | 只读 | 1 个视频、1 页、不抓楼中楼，验证 Actions 出口 IP |
 | `issue-submit.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
 | `appeal-submit.yml` | Issue opened（`appeal`） | `contents: write`, `issues: write` | 提交 UID 立即移出名单，累计 3 次永久排除 |
 | `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
@@ -35,7 +34,7 @@
 - 每个视频约 1 页主评论 + 每个有回复的主评论 1 页楼中楼 ≈ 20–21 次请求。
 - `max_total_main_pages_per_video: 1`：抓满 1 页即视为采样完成，不再续跑；
   只有风控或预算中断才保持 partial，次日继续。
-- `max_requests_per_run: 2500`，100 个视频约需 2100 次请求（约 55 分钟）。
+- `max_requests_per_run: 2500`，100 个视频约需 2100 次请求（约 40–45 分钟，含网络延迟）。
 - 预算耗尽时停止，剩余视频保持 queued，次日继续。
 
 如果每天 100 个经常跑不完，优先调 `config/risk.yaml` 的 `max_requests_per_run` 到 3000（约 75 分钟），而不是缩短请求间隔。
@@ -58,7 +57,7 @@ Issue Form 的标签固定为 `video-request`，字段：
 服务端行为：
 
 1. 从正文提取 `BV[0-9A-Za-z]{10}`，去重，最多 5 个；
-2. `enqueue` 校验格式、重复、每人每日 5 个配额；
+2. `enqueue` 校验格式与重复，不限制同一用户的提交次数；
 3. 新 BV 以 `source=issue` 入队；
 4. 回评一条汇总，打标签：
    - `request:queued`：至少一个入队
@@ -122,7 +121,7 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 1. 创建仓库 `bilibili-fishstorm-block`，推送 main。
 2. Settings → Actions → General → Workflow permissions 选 **Read and write**。
 3. 运行 `CI`，确认 lint/mypy/pytest 通过。
-4. 手动运行 `Bilibili probe`，确认 Actions 出口可匿名访问；记录页数与错误码。
+4. 出口 IP 已验证：`view` 接口会 412，评论接口正常，采集器已改用本地 BV→AID 转换。
 5. 手动运行 `daily`，确认 data 分支与 Release 生成。
 6. 需要 Cookie 兜底时再建 `bili-cookie` 环境与 `BILI_COOKIE` Secret。
 7. 确认 Issue Form 生效：提交一个测试 Issue，检查入队、回评、标签。
@@ -156,5 +155,5 @@ gh release list --limit 100 | awk '$1 < "daily-'$(date -u -d '30 days ago' +%F)'
 ## 10. 成本
 
 - 公开仓库：Actions 免费。
-- 私有仓库：每月 2000 分钟；每日 50–60 分钟约 1500–1800 分钟，接近上限。
+- 私有仓库：每月 2000 分钟；每日约 45 分钟，约 1350 分钟/月。
 - 存储：50 视频/天约 13–17 MB/天，Git 压缩后约 4–5 MB/天；每季度压平一次可长期维持。

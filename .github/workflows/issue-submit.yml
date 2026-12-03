@@ -69,7 +69,7 @@ jobs:
           # connect() 会自动建库，无需先 init；enqueue 只登记，不访问 B 站
           uv run python -m biliblock --db "$DB_PATH" enqueue \
             "${args[@]}" --source issue --issue-number "$ISSUE_NUMBER" \
-            --requested-by "$REQUESTED_BY" --daily-quota 5 > /tmp/enqueue.json
+            --requested-by "$REQUESTED_BY" --daily-quota 0 > /tmp/enqueue.json
 
       - name: 提交数据分支
         if: steps.enqueue.outputs.found == 'true'
@@ -124,7 +124,7 @@ jobs:
               jq -r '.rejected[] | "- `\(.bvid)`：\(.reason)"' /tmp/enqueue.json \
                 | sed -e 's/invalid_bvid/BV 号无效/' \
                       -e 's/duplicate/重复提交/' \
-                      -e 's/quota_exceeded/超出每人每日 5 个配额/'
+                      -e 's/quota_exceeded/超出配额/'
               echo
               echo "</details>"
             fi

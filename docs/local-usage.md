@@ -26,7 +26,7 @@ uv run python -m biliblock export --outdir dist
 uv run python -m biliblock status
 ```
 
-默认每页间隔 1.5s；单视频累计主评论 1 页即视为采样完成（`config/risk.yaml`）。
+默认请求间隔 1.0s ± 0.3s；单视频累计主评论 1 页即视为采样完成（`config/risk.yaml`）。
 需要更深采样时显式调大 `--max-total-main-pages` / `--max-main-pages`。
 
 ### 热门发现与队列
@@ -98,7 +98,7 @@ uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 
 `config/risk.yaml` 控制：
 
-- `min_interval_seconds`：请求间隔（默认 1.5s）
+- `min_interval_seconds` / `jitter_seconds`：请求间隔 1.0s ± 0.3s
 - `max_requests_per_run`：单次运行请求预算（默认 2500）
 - `max_total_main_pages_per_video`：单视频累计主评论页上限（默认 1）
 - `max_main_pages_per_video` / `max_reply_pages_per_root`：单次页数上限

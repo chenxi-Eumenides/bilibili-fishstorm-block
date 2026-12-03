@@ -2,7 +2,9 @@
 # 默认值保守：宁可慢、宁可少，也不触发 B 站风控。
 
 # 两次请求之间的最小间隔（秒）。命令行 --sleep 只能调大，不能调小。
-min_interval_seconds: 1.5
+min_interval_seconds: 1.0
+# 实际间隔 = 1.0 ± 0.3 秒，避免固定节奏
+jitter_seconds: 0.3
 
 # 单次运行的请求总数上限，超出立即停止并保留已采集数据。
 max_requests_per_run: 2500
