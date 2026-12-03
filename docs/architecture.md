@@ -325,19 +325,21 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 
 新增格式只需增加 formatter，不改采集与评分。
 
-## 9. CI 设计（未来阶段，暂不启用）
+## 9. CI 设计（已落文件，仓库公开后启用）
 
 | Workflow | 触发 | 权限 | 行为 |
 |---|---|---|---|
-| `issue.yml` | `issues: opened` | `issues: write`, `contents: read` | 校验 BV 格式/数量/理由，登记到 `data` 分支；不访问 B 站 |
-| `daily.yml` | `schedule`（UTC） | `contents: write`, `issues: write` | 单写者批处理 → 评分 → 导出 → 提交 data 分支 → 发 Release |
-| `dispatch.yml` | `workflow_dispatch` | 同上 | 手动指定 BV / 处理全部待办 / 可选 Cookie 模式 |
+| `ci.yml` | push / PR | 只读 | ruff / mypy / pytest |
+| `probe.yml` | 手动 | 只读 | 1 视频 1 页，验证 Actions 出口 IP |
+| `issue.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
+| `daily.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
+| `manual-cookie.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
 
 安全约束：
 
-- 所有写库 workflow 共用一个 `concurrency` group，禁止并行写。
+- 所有写库 workflow 共用一个 `concurrency: data-write`，禁止并行写。
 - 不在 `pull_request_target` 或不可信输入上执行代码。
-- `BILIBLOCK_COOKIE` 只放 Secrets，仅维护者手动触发时注入；日志脱敏。
+- `BILI_COOKIE` 只放 Environment Secret，需人工批准；定时任务不引用。
 - Issue 只入队，不直接触发带凭据的采集。
 
 ## 10. 实施路线
@@ -365,13 +367,15 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 - [x] 检查时间与新鲜度窗口
 - [x] 录制响应的离线回归测试
 
-### 阶段 C：公开与自动化
+### 阶段 C：公开与自动化（文件已就绪，待建远程仓库）
 
-- [ ] GitHub 仓库公开 + Issue Form
-- [ ] `data` 分支持久化
-- [ ] daily / dispatch workflow
-- [ ] Release 自动发布
-- [ ] 人工复核流程与免责声明
+- [x] Issue Form（`.github/ISSUE_TEMPLATE/submit-video.yml`）
+- [x] `data` 分支脚本（`scripts/data_branch.sh`）
+- [x] issue / daily / manual-cookie workflow
+- [x] Release 自动发布
+- [ ] 创建远程仓库并跑通 probe / daily
+- [ ] 7–9 分复核流程（当前决定：不处理可疑层）
+- [x] 免责声明与容量评估文档
 
 ## 11. 风险与缓解
 

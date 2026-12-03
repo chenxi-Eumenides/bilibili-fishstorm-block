@@ -1,5 +1,7 @@
 # biliblock
 
+> GitHub 仓库名：`bilibili-fishstorm-block`
+
 给定 B 站视频 BV 号，匿名采集评论区账号，按可配置规则打分，生成可直接导入的屏蔽名单。
 
 > 当前状态：**本地 MVP 可用**（采集 → 入库 → 评分 → 导出全链路已跑通，123 个测试）。
@@ -64,6 +66,7 @@ uv run python -m biliblock run --queued --limit 50 --min-interval-hours 48
 
 断点续跑：`partial` 的视频下次会从上次页继续，每页 checkpoint 一次。
 重复检查的量化与规避见 [`docs/duplicates.md`](docs/duplicates.md)。
+在线工作方式（Issue 提交、每日 50+50、data 分支、Release、Cookie 兜底）见 [`docs/online-workflow.md`](docs/online-workflow.md)。
 
 ### 人工复核
 
@@ -111,6 +114,7 @@ uv run python -m biliblock override --uid 123456 --decision allow --reason "正�
 | 文件 | 说明 |
 |---|---|
 | `piliplus-blackMids.json` | 纯 int JSON 数组，PiliPlus 本地黑名单直接导入（合并去重） |
+| `piliplus-new.json` | 最近 26 小时首次出现的新增 UID，便于每日增量导入 |
 | `uids.csv` | uid、判定、分数、首次/最近发现、来源 BV |
 | `canonical.json` | 带 schema 版本与规则版本，供其他工具/格式扩展 |
 
@@ -154,6 +158,7 @@ docs/
   extending.md          扩展指南
   duplicates.md         重复检查评估与规避
   database-size.md      数据库大小与增长评估
+  online-workflow.md    GitHub 在线工作方式
 reference/original-skill/  原始 Android skill 存档
 tests/                  123 个测试，无真实网络请求
 ```

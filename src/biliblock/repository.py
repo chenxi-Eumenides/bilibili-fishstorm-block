@@ -83,7 +83,7 @@ def upsert_video(
           issue_number = COALESCE(excluded.issue_number, issue_number),
           locator_type = COALESCE(excluded.locator_type, locator_type),
           locator_value = COALESCE(excluded.locator_value, locator_value),
-          source = COALESCE(excluded.source, source),
+          source = COALESCE(source, excluded.source),
           status = CASE WHEN excluded.status = 'queued' THEN status
                         ELSE excluded.status END,
           updated_at = excluded.updated_at
@@ -208,6 +208,7 @@ def list_due_videos(
     min_interval_hours: float,
     limit: int | None = None,
     statuses: tuple[str, ...] = _DUE_STATUSES_DEFAULT,
+    sources: tuple[str, ...] | None = None,
 ) -> list[dict]:
     """列出到期待检查的视频（完整行 dict），供调度器按序消费。
 
@@ -217,7 +218,8 @@ def list_due_videos(
       其后按 last_checked_at、requested_at 升序（最久没查的排前面）；
     - 到期判断与 :func:`is_due` 口径一致：NULL、早于阈值、
       或格式损坏（NOT GLOB 统一时间形状）都视为到期；
-      时间阈值用 UTC 字符串比较（该格式下字典序即时间序）。
+      时间阈值用 UTC 字符串比较（该格式下字典序即时间序）；
+    - sources 非空时只取指定来源（cli/popular/issue）。
     """
     threshold = (_parse_iso(utcnow()) - timedelta(hours=min_interval_hours)).strftime(_ISO_FMT)
     placeholders = ",".join("?" * len(statuses))
@@ -230,13 +232,43 @@ def list_due_videos(
             OR last_checked_at NOT GLOB
                '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
           )
-        ORDER BY last_checked_at IS NULL DESC, last_checked_at ASC, requested_at ASC
     """
     params: list[object] = [*statuses, threshold]
+    if sources:
+        src_placeholders = ",".join("?" * len(sources))
+        sql += f" AND source IN ({src_placeholders})"
+        params.extend(sources)
+    sql += " ORDER BY last_checked_at IS NULL DESC, last_checked_at ASC, requested_at ASC"
     if limit is not None:
         sql += " LIMIT ?"
         params.append(limit)
     return [_row_to_dict(row) for row in conn.execute(sql, params)]
+
+
+def list_resumable_videos(conn: sqlite3.Connection, *, limit: int | None = None) -> list[dict]:
+    """列出采集中断/失败的视频（partial/failed），用于每日先续跑。
+
+    与到期复查不同：这里只关心没跑完的视频，不判断新鲜度。
+    """
+    sql = """
+        SELECT * FROM videos
+        WHERE status IN ('partial', 'failed')
+        ORDER BY COALESCE(last_checked_at, requested_at) ASC
+    """
+    params: list[object] = []
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
+    return [_row_to_dict(row) for row in conn.execute(sql, params)]
+
+
+def count_requests_since(conn: sqlite3.Connection, requested_by: str, since: str) -> int:
+    """统计某提交者在 since 之后登记的视频数（用于每日配额）。"""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE requested_by = ? AND requested_at >= ?",
+        (requested_by, since),
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 # ---------------------------------------------------------------- 运行批次

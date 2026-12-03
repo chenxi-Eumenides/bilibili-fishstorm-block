@@ -16,12 +16,14 @@ from biliblock import db
 from biliblock.domain import AccountRecord, CommentRecord, VideoCollection
 from biliblock.repository import (
     accounts_for_scoring,
+    count_requests_since,
     export_rows,
     finish_run,
     get_video,
     is_due,
     latest_cursor,
     list_due_videos,
+    list_resumable_videos,
     list_verdicts,
     list_videos,
     mark_checked,
@@ -697,3 +699,52 @@ def test_latest_cursor(conn: sqlite3.Connection) -> None:
     )
     conn.commit()
     assert latest_cursor(conn, "BV1abc") is None
+
+
+def test_list_due_videos_filters_sources(tmp_path) -> None:
+    conn = db.connect(tmp_path / "t.sqlite3")
+    upsert_video(conn, bvid="BVissue", source="issue")
+    upsert_video(conn, bvid="BVpopular", source="popular")
+    upsert_video(conn, bvid="BVcli")
+
+    only_issue = list_due_videos(
+        conn, min_interval_hours=0, statuses=("queued",), sources=("issue",)
+    )
+    assert [row["bvid"] for row in only_issue] == ["BVissue"]
+
+    only_popular = list_due_videos(
+        conn, min_interval_hours=0, statuses=("queued",), sources=("popular",)
+    )
+    assert [row["bvid"] for row in only_popular] == ["BVpopular"]
+
+
+def test_list_resumable_videos(tmp_path) -> None:
+    conn = db.connect(tmp_path / "t.sqlite3")
+    upsert_video(conn, bvid="BVdone", status="complete")
+    upsert_video(conn, bvid="BVpartial", status="partial")
+    upsert_video(conn, bvid="BVfailed", status="failed")
+    upsert_video(conn, bvid="BVqueued", status="queued")
+
+    assert {row["bvid"] for row in list_resumable_videos(conn)} == {"BVpartial", "BVfailed"}
+    assert [row["bvid"] for row in list_resumable_videos(conn, limit=1)] == ["BVpartial"]
+
+
+def test_count_requests_since(tmp_path) -> None:
+    conn = db.connect(tmp_path / "t.sqlite3")
+    upsert_video(conn, bvid="BV1", requested_by="alice")
+    upsert_video(conn, bvid="BV2", requested_by="alice")
+    upsert_video(conn, bvid="BV3", requested_by="bob")
+
+    assert count_requests_since(conn, "alice", "2000-01-01T00:00:00Z") == 2
+    assert count_requests_since(conn, "alice", "2999-01-01T00:00:00Z") == 0
+    assert count_requests_since(conn, "bob", "2000-01-01T00:00:00Z") == 1
+
+
+def test_source_not_overwritten_by_later_discovery(tmp_path) -> None:
+    conn = db.connect(tmp_path / "t.sqlite3")
+    upsert_video(conn, bvid="BVkeep", source="issue")
+    upsert_video(conn, bvid="BVkeep", source="popular")
+    assert get_video(conn, "BVkeep")["source"] == "issue"
+
+    upsert_video(conn, bvid="BVnew", source="popular")
+    assert get_video(conn, "BVnew")["source"] == "popular"

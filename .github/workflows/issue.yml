@@ -1,0 +1,138 @@
+name: Issue 视频提交
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+# 与每日任务共用写锁，避免同时写 data 分支
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  enqueue:
+    if: contains(github.event.issue.labels.*.name, 'video-request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: 安装依赖
+        run: uv sync
+
+      - name: 准备数据分支
+        run: bash scripts/data_branch.sh prepare "$RUNNER_TEMP/data"
+
+      - name: 从 Issue 正文提取 BV 号
+        id: bvids
+        env:
+          # 用环境变量传递正文，避免模板注入
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          # 提取 BV 号，去重后取前 5 个；无匹配时 grep 退出码非 0，用 || true 兜底
+          printf '%s\n' "$ISSUE_BODY" \
+            | grep -oE 'BV[0-9A-Za-z]{10}' \
+            | awk '!seen[$0]++' \
+            | head -n 5 > /tmp/bvids.txt || true
+          count="$(grep -c . /tmp/bvids.txt || true)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: 登记 Issue 提交
+        id: enqueue
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.issue.user.login }}
+        run: |
+          set -euo pipefail
+          if [ "$(grep -c . /tmp/bvids.txt || true)" -eq 0 ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          args=()
+          while IFS= read -r bv; do
+            [ -n "$bv" ] && args+=(--bvid "$bv")
+          done < /tmp/bvids.txt
+          # connect() 会自动建库，无需先 init；enqueue 只登记，不访问 B 站
+          uv run python -m biliblock --db "$DB_PATH" enqueue \
+            "${args[@]}" --source issue --issue-number "$ISSUE_NUMBER" \
+            --requested-by "$REQUESTED_BY" --daily-quota 5 > /tmp/enqueue.json
+
+      - name: 提交数据分支
+        if: steps.enqueue.outputs.found == 'true'
+        run: |
+          bash scripts/data_branch.sh commit "$RUNNER_TEMP/data" "issue #${{ github.event.issue.number }}: 登记提交"
+
+      - name: 未找到 BV 号时回复并打标签
+        if: steps.enqueue.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "未找到 BV 号：请在正文中提供 BV 开头 + 10 位字母数字的编号，每行一个，最多 5 个。"
+          gh label create "request:invalid" --force >/dev/null 2>&1 || true
+          gh issue edit "$ISSUE_NUMBER" --add-label "request:invalid"
+
+      - name: 回复登记结果并打标签
+        if: steps.enqueue.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          # 先确保标签存在（--force 更新已有标签，失败静默忽略）
+          for label in "request:queued" "request:duplicate" "request:invalid"; do
+            gh label create "$label" --force >/dev/null 2>&1 || true
+          done
+
+          accepted="$(jq '.accepted | length' /tmp/enqueue.json)"
+          rejected="$(jq '.rejected | length' /tmp/enqueue.json)"
+          duplicates="$(jq '[.rejected[] | select(.reason == "duplicate")] | length' /tmp/enqueue.json)"
+          invalid="$(jq '[.rejected[] | select(.reason != "duplicate")] | length' /tmp/enqueue.json)"
+
+          # 只发一条结果评论，明细折叠避免刷屏
+          {
+            echo "### 登记结果"
+            echo
+            echo "| 状态 | 数量 |"
+            echo "| --- | --- |"
+            echo "| 已排队 | $accepted |"
+            echo "| 重复提交 | $duplicates |"
+            echo "| 无效 / 超配额 | $invalid |"
+            echo
+            echo "名单会在下一个每日任务（UTC 23:17）中生成。"
+            if [ "$rejected" -gt 0 ]; then
+              echo
+              echo "<details><summary>被拒绝的明细</summary>"
+              echo
+              jq -r '.rejected[] | "- `\(.bvid)`：\(.reason)"' /tmp/enqueue.json \
+                | sed -e 's/invalid_bvid/BV 号无效/' \
+                      -e 's/duplicate/重复提交/' \
+                      -e 's/quota_exceeded/超出每人每日 5 个配额/'
+              echo
+              echo "</details>"
+            fi
+          } > /tmp/comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file /tmp/comment.md
+
+          # 按结果打标签（可叠加）
+          labels=()
+          if [ "$accepted" -gt 0 ]; then labels+=("request:queued"); fi
+          if [ "$rejected" -gt 0 ] && [ "$duplicates" -eq "$rejected" ]; then labels+=("request:duplicate"); fi
+          if [ "$invalid" -gt 0 ]; then labels+=("request:invalid"); fi
+          if [ "${#labels[@]}" -gt 0 ]; then
+            gh issue edit "$ISSUE_NUMBER" --add-label "$(IFS=,; echo "${labels[*]}")"
+          fi

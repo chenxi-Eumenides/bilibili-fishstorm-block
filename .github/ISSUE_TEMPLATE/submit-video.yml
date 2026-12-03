@@ -1,0 +1,40 @@
+name: 提交视频
+description: 提交需要检查的 B 站视频（每次最多 5 个）
+title: "[视频] "
+labels: ["video-request"]
+body:
+  - type: textarea
+    id: bvids
+    attributes:
+      label: BV 号列表
+      description: 每行一个 BV 号（BV 开头 + 10 位字母数字），最多 5 个。例如 BV1xx411c7mD
+      placeholder: |
+        BV1xx411c7mD
+        BV1yy411z7mE
+    validations:
+      required: true
+
+  - type: textarea
+    id: reason
+    attributes:
+      label: 提交原因
+      description: 为什么需要检查这个/这些视频？可疑行为是什么？
+    validations:
+      required: true
+
+  - type: input
+    id: locator
+    attributes:
+      label: 定位线索（可选）
+      description: 主评论 rpid / 作者昵称 / 关键词，帮助复核时定位
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 免责声明
+      description: 提交前请确认你理解本工具的局限性
+      options:
+        - label: 我已阅读免责声明，理解筛查结果是启发式判定，可能不完整，生成的名单仅供导入参考
+          required: true

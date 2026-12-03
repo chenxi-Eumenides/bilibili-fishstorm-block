@@ -67,11 +67,15 @@ def test_end_to_end_service(tmp_path: Path) -> None:
 
     outdir = tmp_path / "dist"
     exported = export_all(
-        conn, rule_version=ruleset.version, outdir=outdir, formats=["piliplus", "csv", "canonical"]
+        conn,
+        rule_version=ruleset.version,
+        outdir=outdir,
+        formats=["piliplus", "csv", "canonical", "piliplus-new"],
     )
     assert exported["selected"] == 1
     data = json.loads((outdir / "piliplus-blackMids.json").read_text())
     assert data == [1001]
+    assert json.loads((outdir / "piliplus-new.json").read_text()) == [1001]
     assert (outdir / "uids.csv").exists()
     canonical = json.loads((outdir / "canonical.json").read_text())
     assert canonical["accounts"][0]["uid"] == 1001

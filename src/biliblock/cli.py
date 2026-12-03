@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -306,6 +307,142 @@ def cmd_override(args) -> int:
     return 0
 
 
+BVID_RE = re.compile(r"^BV[0-9A-Za-z]{10}$")
+
+
+def cmd_enqueue(args) -> int:
+    """把 Issue/手工提交的 BV 登记进队列（不访问 B 站）。"""
+    conn, _ruleset = _open(args)
+    since = datetime.now(UTC).strftime("%Y-%m-%dT00:00:00Z")
+    used = repo.count_requests_since(conn, args.requested_by, since) if args.requested_by else 0
+    accepted: list[dict] = []
+    rejected: list[dict] = []
+    for bvid in dict.fromkeys(args.bvid):
+        if not BVID_RE.match(bvid):
+            rejected.append({"bvid": bvid, "reason": "invalid_bvid"})
+            continue
+        existing = repo.get_video(conn, bvid)
+        if existing is not None:
+            rejected.append({"bvid": bvid, "reason": "duplicate", "status": existing["status"]})
+            continue
+        if args.daily_quota and used >= args.daily_quota:
+            rejected.append({"bvid": bvid, "reason": "quota_exceeded"})
+            continue
+        repo.upsert_video(
+            conn,
+            bvid=bvid,
+            source=args.source,
+            requested_by=args.requested_by,
+            issue_number=args.issue_number,
+            status="queued",
+        )
+        accepted.append({"bvid": bvid})
+        used += 1
+    result = {
+        "source": args.source,
+        "accepted": accepted,
+        "rejected": rejected,
+        "quota_used": used,
+        "quota": args.daily_quota,
+    }
+    print(json.dumps(result, ensure_ascii=False))
+    conn.close()
+    return 0
+
+
+def cmd_daily(args) -> int:
+    """每日流水线：发现热门 → 续跑未完成 → 50 Issue + 50 热门 → 评分 → 导出。"""
+    conn, ruleset = _open(args)
+    policy = load_risk_policy(args.risk)
+    conn.commit()
+
+    # 1. 热门发现（默认 1 页 50 条）
+    discovered = {"total": 0, "new": 0}
+    if not args.skip_discover:
+        with GuardedClient(BiliClient(), policy) as client:
+            videos = fetch_popular(
+                client, max_pages=args.popular_pages, ps=50, sleep=0.0,
+                progress=lambda text: print(f"  {text}", file=sys.stderr),
+            )
+        discovered = register_discovered(conn, videos, source="popular")
+
+    # 2. 取队列：未完成的全部续跑，不占 100 名额；新视频按来源各 50
+    resumable = [row["bvid"] for row in repo.list_resumable_videos(conn)]
+    issue_queue = [
+        row["bvid"]
+        for row in repo.list_due_videos(
+            conn, min_interval_hours=0, limit=args.issue_limit,
+            statuses=("queued",), sources=("issue",),
+        )
+    ]
+    popular_queue = [
+        row["bvid"]
+        for row in repo.list_due_videos(
+            conn, min_interval_hours=0, limit=args.popular_limit,
+            statuses=("queued",), sources=("popular",),
+        )
+    ]
+    bvids = list(dict.fromkeys(resumable + issue_queue + popular_queue))
+
+    summary: dict = {
+        "run_id": None,
+        "discovered": discovered,
+        "queue": {
+            "resumable": len(resumable),
+            "issue": len(issue_queue),
+            "popular": len(popular_queue),
+            "total": len(bvids),
+        },
+    }
+    if not bvids:
+        summary["note"] = "没有要处理的视频"
+    else:
+        collector, cookie = _make_collector(args, policy)
+        run_id = _run_id()
+        repo.start_run(
+            conn, run_id=run_id, mode="cookie" if cookie else "anonymous",
+            rule_version=ruleset.version,
+        )
+        try:
+            results = collect_videos(conn, run_id=run_id, collector=collector, bvids=bvids)
+        finally:
+            collector.close()
+        failed = [r for r in results if r["status"] == "failed"]
+        repo.finish_run(
+            conn, run_id,
+            status="ok" if not failed else "partial",
+            summary={"videos": results},
+        )
+        summary.update({
+            "run_id": run_id,
+            "mode": "cookie" if cookie else "anonymous",
+            "requests": getattr(collector, "requests_used", 0),
+            "failed": len(failed),
+            "videos": results,
+        })
+
+    # 3. 评分 + 导出（7~9 分默认不导出）
+    summary["score"] = score_accounts(conn, scorer=RuleScorer(ruleset))
+    formats = [x.strip() for x in args.formats.split(",") if x.strip()]
+    summary["export"] = export_all(
+        conn, rule_version=ruleset.version, outdir=args.outdir,
+        formats=formats, include_uncertain=False,
+    )
+    print(json.dumps(summary, ensure_ascii=False))
+    conn.close()
+    return 0
+
+
+def _add_collector_opts(p: argparse.ArgumentParser) -> None:
+    """采集器通用参数（collect / run / daily 共用）。"""
+    p.add_argument("--collector", default="bilibili", help="采集器名称")
+    p.add_argument("--max-main-pages", type=int, default=None, help="默认取 risk.yaml")
+    p.add_argument("--max-reply-pages", type=int, default=None, help="默认取 risk.yaml")
+    p.add_argument("--no-replies", action="store_true", help="不抓楼中楼")
+    p.add_argument("--mode", type=int, default=3, choices=(2, 3), help="2=时间序 3=热度序")
+    p.add_argument("--cookie-file", help="可选，PiliPlus 导出的登录信息 JSON")
+
+
 def _add_collect_args(p: argparse.ArgumentParser) -> None:
     """给 collect/run 子命令挂上采集相关参数。"""
     p.add_argument("--bvid", action="append", help="显式指定 BV，可重复")
@@ -317,12 +454,7 @@ def _add_collect_args(p: argparse.ArgumentParser) -> None:
         default=None,
         help="新鲜度窗口；--queued 默认 48 小时（risk.yaml），显式 --bvid 默认 0",
     )
-    p.add_argument("--collector", default="bilibili", help="采集器名称")
-    p.add_argument("--max-main-pages", type=int, default=None, help="默认取 risk.yaml")
-    p.add_argument("--max-reply-pages", type=int, default=None, help="默认取 risk.yaml")
-    p.add_argument("--no-replies", action="store_true", help="不抓楼中楼")
-    p.add_argument("--mode", type=int, default=3, choices=(2, 3), help="2=时间序 3=热度序")
-    p.add_argument("--cookie-file", help="可选，PiliPlus 导出的登录信息 JSON")
+    _add_collector_opts(p)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -346,13 +478,32 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ps", type=int, default=50, help="每页条数，上限 50")
     p.set_defaults(func=cmd_discover)
 
+    p = sub.add_parser("enqueue", help="登记 Issue/手工提交的 BV（不访问 B 站）")
+    p.add_argument("--bvid", action="append", required=True)
+    p.add_argument("--source", default="issue", help="来源标记，默认 issue")
+    p.add_argument("--issue-number", type=int, default=None)
+    p.add_argument("--requested-by", default=None, help="提交者，用于每日配额")
+    p.add_argument("--daily-quota", type=int, default=0, help="每人每日最多登记数，0=不限")
+    p.set_defaults(func=cmd_enqueue)
+
+    p = sub.add_parser("daily", help="每日流水线：热门 + 队列 + 续跑 + 评分 + 导出")
+    p.add_argument("--popular-pages", type=int, default=1)
+    p.add_argument("--issue-limit", type=int, default=50)
+    p.add_argument("--popular-limit", type=int, default=50)
+    p.add_argument("--skip-discover", action="store_true", help="跳过热门发现（测试用）")
+    p.add_argument("--outdir", default="dist")
+    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
+    _add_collector_opts(p)
+    # 每日 100 个视频要控制请求量：默认 1 页主评论 + 每楼 1 页
+    p.set_defaults(func=cmd_daily, max_main_pages=1, max_reply_pages=1)
+
     p = sub.add_parser("score", help="对库中账号计分")
     p.add_argument("--scorer", default="rules", help="评分器名称")
     p.set_defaults(func=cmd_score)
 
     p = sub.add_parser("export", help="导出屏蔽名单")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,canonical")
+    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
     p.add_argument(
         "--include-uncertain", action="store_true", help="把 7~9 分也加入导出（默认不加）"
     )
@@ -362,7 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_collect_args(p)
     p.add_argument("--scorer", default="rules")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,canonical")
+    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
     p.add_argument("--include-uncertain", action="store_true")
     p.set_defaults(func=cmd_run)
 

@@ -1,0 +1,135 @@
+# 在线工作方式（GitHub）
+
+> 本文描述启用 GitHub 自动化后的运行方式。当前仓库仍在本地，尚未创建远程仓库。
+
+## 1. 工作流分工
+
+| 文件 | 触发 | 权限 | 行为 |
+|---|---|---|---|
+| `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
+| `probe.yml` | 手动 | 只读 | 1 个视频、1 页、不抓楼中楼，验证 Actions 出口 IP |
+| `issue.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
+| `daily.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
+| `manual-cookie.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
+
+## 2. 每日流程
+
+```text
+23:17 UTC（北京 07:17）
+  ├─ discover 热门第 1 页 → 50 个新视频入队
+  ├─ 取 partial/failed 全部续跑（不占 100 名额）
+  ├─ 取 queued issue 最多 50 个
+  ├─ 取 queued popular 最多 50 个
+  ├─ 逐个采集（1 页主评论 + 每楼 1 页）
+  ├─ 评分（7–9 分不导出）
+  ├─ 导出 PiliPlus / CSV / canonical
+  ├─ 提交 data 分支
+  └─ 创建 Release daily-YYYY-MM-DD
+```
+
+### 配额与请求量
+
+- 每天 100 个新视频：50 热门 + 50 Issue；未用完的 Issue 名额不转给热门。
+- 续跑不占 100 名额，但消耗请求预算。
+- 每个视频约 1 页主评论 + 每个有回复的主评论 1 页楼中楼 ≈ 20–21 次请求。
+- `max_requests_per_run: 2000`，100 个视频约需 2000–2100 次请求（50–55 分钟）。
+- 预算耗尽时停止，剩余视频保持 queued/partial，次日继续。
+
+如果每天 100 个经常跑不完，优先调 `config/risk.yaml` 的 `max_requests_per_run` 到 3000（约 75 分钟），而不是缩短请求间隔。
+
+## 3. data 分支
+
+- 只保存 `state/biliblock.sqlite3` 与轻量摘要，不保存导出文件。
+- 所有写库 workflow 共用 `concurrency: data-write`，串行执行。
+- 首次运行由 `scripts/data_branch.sh` 自动创建 orphan `data` 分支。
+- 提交身份 `github-actions[bot]`；push 失败不做 force push，交给下一次运行恢复。
+- 历史增长与压缩策略见 [`database-size.md`](database-size.md)。
+
+## 4. Issue 提交流程
+
+Issue Form 的标签固定为 `video-request`，字段：
+
+- BV 号（每行一个，最多 5 个）
+- 理由（必填）
+- 主评论定位（可选）
+- 免责声明确认
+
+服务端行为：
+
+1. 从正文提取 `BV[0-9A-Za-z]{10}`，去重，最多 5 个；
+2. `enqueue` 校验格式、重复、每人每日 5 个配额；
+3. 新 BV 以 `source=issue` 入队；
+4. 回评一条汇总，打标签：
+   - `request:queued`：至少一个入队
+   - `request:duplicate`：全部已存在
+   - `request:invalid`：格式错误或超配额
+5. 同一 Issue 不重复回评；重复提交只提示状态。
+
+## 5. Release
+
+- tag：`daily-YYYY-MM-DD`；同日重跑用 `gh release upload --clobber`。
+- 资产：
+  - `piliplus-blackMids.json`（全量 block）
+  - `piliplus-new.json`（最近 26 小时新增）
+  - `uids.csv`
+  - `canonical.json`
+  - 当日采样摘要（来自 daily JSON）
+- 不上传 SQLite；数据库只在 data 分支。
+- Release 说明包含：新增视频数、处理队列数、block/uncertain/pass、导出数、失败数。
+
+## 6. Cookie 兜底（可选）
+
+定时任务永远匿名。只有 `manual-cookie.yml` 使用 Cookie：
+
+1. 仓库 Settings → Environments 新建 `bili-cookie`，添加 Required reviewers（维护者本人）。
+2. Settings → Secrets and variables → Actions 新建 `BILI_COOKIE`，值为 `SESSDATA=...; bili_jct=...`。
+3. 手动运行 `manual-cookie.yml`，批准后才会注入。
+4. 用完可删除 Secret 或轮换；不要把它写进 Issue、日志、Release。
+
+安全边界：
+
+- fork PR 无权访问 Secret；
+- `workflow_dispatch` 输入框不能放 Cookie（会写进 run 元数据）；
+- 拥有写权限的协作者可以改 workflow 读取 Secret，这是信任边界。
+
+## 7. 首次启用清单
+
+1. 创建仓库 `bilibili-fishstorm-block`，推送 main。
+2. Settings → Actions → General → Workflow permissions 选 **Read and write**。
+3. 运行 `CI`，确认 lint/mypy/pytest 通过。
+4. 手动运行 `Bilibili probe`，确认 Actions 出口可匿名访问；记录页数与错误码。
+5. 手动运行 `daily`，确认 data 分支与 Release 生成。
+6. 需要 Cookie 兜底时再建 `bili-cookie` 环境与 `BILI_COOKIE` Secret。
+7. 确认 Issue Form 生效：提交一个测试 Issue，检查入队、回评、标签。
+
+## 8. 故障处理
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `stop_reason=risk_control:-412` | 出口 IP 被风控 | 接受本次部分数据；次日重试；必要时手动 Cookie |
+| `-352` / `-799` | 频率/签名/IP | 停止，不重试；检查是否误改间隔 |
+| 预算耗尽 | 100 个视频超过 2000 请求 | 调大 `max_requests_per_run` 或减少每日数量 |
+| data push 失败 | 并发或远端更新 | 不做 force push；下次运行基于最新 data 重试 |
+| Release 已存在 | 同日重跑 | `gh release upload --clobber` 覆盖资产 |
+| 数据库过大 | 历史积累 | VACUUM、缩短保留期、压平 data 历史 |
+
+## 9. 运维命令
+
+```bash
+# 查看数据分支状态（本地）
+git fetch origin data && git show origin/data:state/biliblock.sqlite3 > /tmp/db.sqlite3
+uv run python -m biliblock --db /tmp/db.sqlite3 status
+
+# 手动清理 30 天前的 Release（示例）
+gh release list --limit 100 | awk '$1 < "daily-'$(date -u -d '30 days ago' +%F)'" {print $1}' \
+  | xargs -r -n1 gh release delete -y
+
+# data 分支瘦身（季度，谨慎）：
+# 新建 orphan 分支只保留最新 state/，force push 前先备份。
+```
+
+## 10. 成本
+
+- 公开仓库：Actions 免费。
+- 私有仓库：每月 2000 分钟；每日 50–60 分钟约 1500–1800 分钟，接近上限。
+- 存储：50 视频/天约 13–17 MB/天，Git 压缩后约 4–5 MB/天；每季度压平一次可长期维持。

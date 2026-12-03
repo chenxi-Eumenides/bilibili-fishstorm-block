@@ -147,6 +147,12 @@ def _select_rows(rows: list[dict], *, include_uncertain: bool) -> list[dict]:
     return selected
 
 
+def _new_rows(rows: list[dict], *, hours: int = 26) -> list[dict]:
+    """首次出现时间在最近 hours 小时内的行，用于每日增量导出。"""
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+    return [row for row in rows if (row.get("first_seen_at") or "") >= cutoff]
+
+
 def export_all(
     conn,
     *,
@@ -162,10 +168,16 @@ def export_all(
     out.mkdir(parents=True, exist_ok=True)
 
     generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    new_rows = _new_rows(selected)
     files: dict[str, str] = {}
     for name in formats:
         spec = get_exporter(name)
-        payload = spec.fn(selected, generated_at=generated_at, rule_version=rule_version)
+        payload = spec.fn(
+            selected,
+            generated_at=generated_at,
+            rule_version=rule_version,
+            new_rows=new_rows,
+        )
         path = out / spec.filename
         path.write_bytes(payload)
         files[name] = str(path)

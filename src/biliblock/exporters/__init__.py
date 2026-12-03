@@ -32,6 +32,12 @@ def export_canonical(rows, *, generated_at: str, rule_version: str, **_kwargs) -
     return _format_canonical(rows, generated_at=generated_at, rule_version=rule_version)
 
 
+@register_exporter("piliplus-new", "piliplus-new.json")
+def export_piliplus_new(rows, *, new_rows=None, **_kwargs) -> bytes:
+    """本次新发现的 UID（26 小时内首次出现），便于每日增量导入。"""
+    return _format_piliplus([row["uid"] for row in (new_rows or [])])
+
+
 # 保持旧导入路径可用
 format_canonical = _format_canonical
 format_csv = _format_csv

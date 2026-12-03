@@ -1,0 +1,76 @@
+# 维护者手动兜底：带 Cookie 的点采或日跑。
+# 注意：定时任务（daily.yml）永远匿名运行；本文件只允许 workflow_dispatch 手动触发，
+# 且 environment "bili-cookie" 需要人工批准后才注入 Secret。不要把它改成 schedule。
+name: 手动 Cookie 任务
+
+on:
+  workflow_dispatch:
+    inputs:
+      bvid:
+        description: "指定 BV 号（留空则运行每日流水线）"
+        required: false
+        type: string
+      max_main_pages:
+        description: "主评论最大页数"
+        required: false
+        type: string
+        default: "1"
+
+permissions:
+  contents: write
+
+# 与其他写数据的任务互斥
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  manual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: bili-cookie
+    env:
+      # Cookie 只在人工批准后注入，不会出现在日志中
+      BILIBLOCK_COOKIE: ${{ secrets.BILI_COOKIE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: 安装依赖
+        run: uv sync
+
+      - name: 准备数据分支
+        run: bash scripts/data_branch.sh prepare "$RUNNER_TEMP/data"
+
+      - name: 指定 BV 时点采
+        if: inputs.bvid != ''
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          BVID: ${{ inputs.bvid }}
+          MAX_MAIN_PAGES: ${{ inputs.max_main_pages }}
+        run: |
+          set -euo pipefail
+          uv run python -m biliblock --db "$DB_PATH" collect \
+            --bvid "$BVID" \
+            --max-main-pages "$MAX_MAIN_PAGES" \
+            --max-reply-pages 1
+
+      - name: 未指定 BV 时跑每日流水线
+        if: inputs.bvid == ''
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+        run: |
+          set -euo pipefail
+          # 与 daily.yml 相同的显式预算参数；这里带 Cookie，可访问仅登录可见的内容
+          uv run python -m biliblock --db "$DB_PATH" daily \
+            --popular-pages 1 --issue-limit 50 --popular-limit 50 \
+            --max-main-pages 1 --max-reply-pages 1 \
+            --outdir "$RUNNER_TEMP/dist" \
+            --formats piliplus,csv,canonical,piliplus-new
+
+      - name: 提交数据分支
+        run: |
+          bash scripts/data_branch.sh commit "$RUNNER_TEMP/data" "manual: ${{ github.run_id }} 数据更新"
