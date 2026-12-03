@@ -41,32 +41,32 @@ jobs:
         run: |
           set -euo pipefail
           # Issue Form 的 "### UID" 下一行优先；找不到再取正文里第一个 4~20 位数字
-          UID="$(printf '%s\n' "$ISSUE_BODY" | awk '
+          TARGET_UID="$(printf '%s\n' "$ISSUE_BODY" | awk '
             tolower($0) ~ /^### *uid/ { found = 1; next }
             found && NF { print; exit }
           ')"
-          if ! printf '%s' "$UID" | grep -qE '^[0-9]{4,20}$'; then
-            UID="$(printf '%s\n' "$ISSUE_BODY" | grep -oE '[0-9]{4,20}' | head -n 1 || true)"
+          if ! printf '%s' "$TARGET_UID" | grep -qE '^[0-9]{4,20}$'; then
+            TARGET_UID="$(printf '%s\n' "$ISSUE_BODY" | grep -oE '[0-9]{4,20}' | head -n 1 || true)"
           fi
-          if ! printf '%s' "$UID" | grep -qE '^[0-9]{4,20}$'; then
+          if ! printf '%s' "$TARGET_UID" | grep -qE '^[0-9]{4,20}$'; then
             echo "found=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "value=$UID" >> "$GITHUB_OUTPUT"
+          echo "value=$TARGET_UID" >> "$GITHUB_OUTPUT"
 
       - name: 记录申诉
         id: appeal
         if: steps.uid.outputs.found == 'true'
         env:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
-          UID: ${{ steps.uid.outputs.value }}
+          TARGET_UID: ${{ steps.uid.outputs.value }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ACTOR: ${{ github.event.issue.user.login }}
         run: |
           set -euo pipefail
           uv run python -m biliblock --db "$DB_PATH" appeal \
-            --uid "$UID" --actor "$ACTOR" --issue-number "$ISSUE_NUMBER" \
+            --uid "$TARGET_UID" --actor "$ACTOR" --issue-number "$ISSUE_NUMBER" \
             > /tmp/appeal.json
           cat /tmp/appeal.json >> "$GITHUB_STEP_SUMMARY"
 
