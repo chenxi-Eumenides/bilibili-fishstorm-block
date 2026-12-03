@@ -44,6 +44,7 @@ class RiskPolicy:
     max_requests_per_run: int = 2000
     max_main_pages: int = 40
     max_reply_pages: int = 40
+    freshness_hours: float = 48.0
     stop_codes: tuple[int, ...] = (-352, -412, -799)
     retry: RetryPolicy = field(default_factory=RetryPolicy)
 
@@ -86,6 +87,7 @@ def load_risk_policy(path: str | Path = DEFAULT_RISK_PATH) -> RiskPolicy:
         max_requests_per_run=positive_int("max_requests_per_run", 2000),
         max_main_pages=positive_int("max_main_pages_per_video", 40),
         max_reply_pages=positive_int("max_reply_pages_per_root", 40),
+        freshness_hours=positive_float("freshness_hours", 48.0),
         stop_codes=stop_codes,
         retry=retry,
     )

@@ -63,10 +63,11 @@ def _open(args):
     return connect(args.db), load_rules(args.rules)
 
 
-def _make_collector(args):
+def _make_collector(args, policy=None):
     """按 CLI 参数构造采集器，返回 (collector, cookie)。"""
     cookie = _load_cookie(args.cookie_file)
-    policy = load_risk_policy(args.risk)
+    if policy is None:
+        policy = load_risk_policy(args.risk)
     return get_collector(
         args.collector,
         cookie=cookie,
@@ -102,14 +103,18 @@ def cmd_init(args) -> int:
     return 0
 
 
-def _resolve_bvids(args, conn) -> tuple[list[str], float]:
+def _resolve_bvids(args, conn, policy) -> tuple[list[str], float]:
     """决定本次要处理的 BV 列表与新鲜度窗口。
 
-    - --queued：取到期队列，默认窗口 12 小时；
+    - --queued：取到期队列，默认窗口取 risk.yaml 的 freshness_hours；
     - 显式 --bvid：默认不做新鲜度跳过（用户明确要求检查）。
     """
     if args.queued:
-        interval = 12.0 if args.min_interval_hours is None else args.min_interval_hours
+        interval = (
+            policy.freshness_hours
+            if args.min_interval_hours is None
+            else args.min_interval_hours
+        )
         rows = repo.list_due_videos(conn, min_interval_hours=interval, limit=args.limit)
         return [row["bvid"] for row in rows], interval
     if not args.bvid:
@@ -120,10 +125,11 @@ def _resolve_bvids(args, conn) -> tuple[list[str], float]:
 
 def _run_collect(args, conn, ruleset) -> tuple[int, dict]:
     """执行采集流程，返回 (退出码, 运行摘要)。"""
-    bvids, interval = _resolve_bvids(args, conn)
+    policy = load_risk_policy(args.risk)
+    bvids, interval = _resolve_bvids(args, conn, policy)
     if not bvids:
         return 0, {"run_id": None, "videos": [], "note": "没有到期视频"}
-    collector, cookie = _make_collector(args)
+    collector, cookie = _make_collector(args, policy)
     run_id = _run_id()
     repo.start_run(
         conn, run_id=run_id, mode="cookie" if cookie else "anonymous", rule_version=ruleset.version
@@ -241,16 +247,19 @@ def cmd_run(args) -> int:
 def cmd_status(args) -> int:
     """打印库状态：视频状态、到期数量、判定、账号、评论计数。"""
     conn, ruleset = _open(args)
+    policy = load_risk_policy(args.risk)
     videos = conn.execute("SELECT status, COUNT(*) n FROM videos GROUP BY status").fetchall()
     verdicts = conn.execute(
         "SELECT verdict, COUNT(*) n FROM verdicts WHERE rule_version=? GROUP BY verdict",
         (ruleset.version,),
     ).fetchall()
-    cutoff = (datetime.now(UTC) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.now(UTC) - timedelta(hours=policy.freshness_hours)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     never_checked = conn.execute(
         "SELECT COUNT(*) n FROM videos WHERE last_checked_at IS NULL"
     ).fetchone()["n"]
-    due_12h = conn.execute(
+    due = conn.execute(
         "SELECT COUNT(*) n FROM videos "
         "WHERE last_checked_at IS NULL OR last_checked_at < ?",
         (cutoff,),
@@ -262,7 +271,8 @@ def cmd_status(args) -> int:
                 "rule_version": ruleset.version,
                 "videos": {r["status"]: r["n"] for r in videos},
                 "never_checked": never_checked,
-                "due_12h": due_12h,
+                "due": due,
+                "freshness_hours": policy.freshness_hours,
                 "verdicts": {r["verdict"]: r["n"] for r in verdicts},
                 "accounts": conn.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"],
                 "comments": conn.execute("SELECT COUNT(*) n FROM comments").fetchone()["n"],
@@ -305,7 +315,7 @@ def _add_collect_args(p: argparse.ArgumentParser) -> None:
         "--min-interval-hours",
         type=float,
         default=None,
-        help="新鲜度窗口；--queued 默认 12 小时，显式 --bvid 默认 0",
+        help="新鲜度窗口；--queued 默认 48 小时（risk.yaml），显式 --bvid 默认 0",
     )
     p.add_argument("--collector", default="bilibili", help="采集器名称")
     p.add_argument("--max-main-pages", type=int, default=None, help="默认取 risk.yaml")

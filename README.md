@@ -22,7 +22,7 @@ flowchart LR
 - 匿名采集：实测可翻完主评论与楼中楼，不需要 Cookie，不需要 WBI 签名。
 - 风控优先：限速、请求预算、风控码即停、普通错误有限重试，全部在 `config/risk.yaml`。
 - 断点续跑：`partial` 视频下次从上次页继续，每页落库一次游标。
-- 新鲜度窗口：默认跳过 12 小时内检查过的视频，避免重复抓取。
+- 新鲜度窗口：默认跳过 48 小时内检查过的视频，避免重复抓取。
 - 热门发现：每日取热门列表第 1 页（50 条）入队，按队列采集。
 - 幂等入库：重复跑同一视频不会重复插入账号/评论。
 - 规则外置：昵称、等级、评论文本、动态多字段计分，改规则不动代码。
@@ -58,8 +58,8 @@ uv run python -m biliblock status
 # 1. 取热门第 1 页（50 条）入队
 uv run python -m biliblock discover --source popular
 
-# 2. 处理到期队列：跳过 12 小时内检查过的，最多 50 个
-uv run python -m biliblock run --queued --limit 50 --min-interval-hours 12
+# 2. 处理到期队列：跳过 48 小时内检查过的，最多 50 个
+uv run python -m biliblock run --queued --limit 50 --min-interval-hours 48
 ```
 
 断点续跑：`partial` 的视频下次会从上次页继续，每页 checkpoint 一次。
@@ -153,6 +153,7 @@ docs/
   feasibility.md        API 与格式调研、匿名实测记录
   extending.md          扩展指南
   duplicates.md         重复检查评估与规避
+  database-size.md      数据库大小与增长评估
 reference/original-skill/  原始 Android skill 存档
 tests/                  123 个测试，无真实网络请求
 ```

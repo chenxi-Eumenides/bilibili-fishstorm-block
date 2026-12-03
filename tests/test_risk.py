@@ -16,7 +16,12 @@ from biliblock.risk import (
 def test_load_default_policy(tmp_path) -> None:
     policy = load_risk_policy(tmp_path / "missing.yaml")
     assert policy.min_interval == 1.5
+    assert policy.freshness_hours == 48.0
     assert -412 in policy.stop_codes
+
+
+def test_project_risk_yaml_freshness_is_48() -> None:
+    assert load_risk_policy("config/risk.yaml").freshness_hours == 48.0
 
 
 class FakeClock:

@@ -259,7 +259,7 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 1. `fetch_popular` 取热门第 1 页（50 条，`ps` 上限 50，`no_more` 停止）；
 2. `videos` 表按 bvid 幂等 upsert，`source='popular'`；
 3. `run --queued` 按 `last_checked_at` 取到期视频（NULL 优先，最久未查优先）；
-4. `--min-interval-hours` 默认 12（`--queued`），窗口内直接跳过；
+4. `--min-interval-hours` 默认取 `risk.yaml` 的 `freshness_hours`（48 小时），窗口内直接跳过；
 5. `partial` 视频读取 `video_runs.cursor_json` 续跑。
 
 热门列表总量动态（实测 400–1000 条），默认只取 1 页避免一次入队过多。

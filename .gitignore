@@ -25,3 +25,6 @@ out/
 
 # Source package
 *.zip
+
+# Build output
+dist/

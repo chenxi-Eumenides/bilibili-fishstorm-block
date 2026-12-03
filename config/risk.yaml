@@ -7,6 +7,9 @@ min_interval_seconds: 1.5
 # 单次运行的请求总数上限，超出立即停止并保留已采集数据。
 max_requests_per_run: 2000
 
+# 新鲜度窗口：同一视频在该时间内不重复采集（--queued 默认使用）。
+freshness_hours: 48
+
 # 单个视频的页数上限。
 max_main_pages_per_video: 40
 max_reply_pages_per_root: 40

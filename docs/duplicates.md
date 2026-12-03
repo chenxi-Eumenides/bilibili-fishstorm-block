@@ -64,7 +64,7 @@ FROM videos ORDER BY last_checked_at DESC;
 
 | 策略 | 作用 | 默认值 |
 |---|---|---|
-| 新鲜度窗口 `--min-interval-hours` | 窗口内跳过已检查 BV | 12h（热门 24h） |
+| 新鲜度窗口 `--min-interval-hours` | 窗口内跳过已检查 BV | 48h（`config/risk.yaml` 的 `freshness_hours`） |
 | 断点续跑游标 | 未翻完的页不重抓 | 自动 |
 | 请求预算 `max_requests_per_run` | 单次运行上限，防止越跑越多 | 2000 |
 | 榜单发现去重 | 同一天重复出现的 BV 只入队一次 | 自动 |
@@ -78,8 +78,8 @@ FROM videos ORDER BY last_checked_at DESC;
 # 1. 发现热门（只入队，不采集）
 biliblock discover --source popular
 
-# 2. 处理到期队列（跳过 12 小时内查过的）
-biliblock run --queued --limit 50 --min-interval-hours 12
+# 2. 处理到期队列（跳过 48 小时内查过的）
+biliblock run --queued --limit 50 --min-interval-hours 48
 
 # 3. 导出
 biliblock export --outdir dist
