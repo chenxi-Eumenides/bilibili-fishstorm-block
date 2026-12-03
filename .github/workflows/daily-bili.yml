@@ -5,6 +5,16 @@ on:
     # UTC 23:17 = 北京时间次日 07:17；避开整点调度拥堵（GitHub 整点常延迟）
     - cron: '17 23 * * *'
   workflow_dispatch:
+    inputs:
+      popular_pages:
+        description: "热门发现页数（每页 50）"
+        default: "1"
+      popular_limit:
+        description: "本次处理热门视频上限"
+        default: "50"
+      issue_limit:
+        description: "本次处理 Issue 视频上限"
+        default: "50"
 
 permissions:
   contents: write
@@ -35,12 +45,17 @@ jobs:
       - name: 运行每日流水线（匿名）
         env:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          POPULAR_PAGES: ${{ inputs.popular_pages || '1' }}
+          POPULAR_LIMIT: ${{ inputs.popular_limit || '50' }}
+          ISSUE_LIMIT: ${{ inputs.issue_limit || '50' }}
         run: |
           set -euo pipefail
           # 显式传 max-main-pages / max-reply-pages=1，控制每天约 100 个视频的请求预算（2000/次）；
           # 超出预算的视频顺延到次日，属预期行为。失败视频不会导致命令非 0 退出。
           uv run python -m biliblock --db "$DB_PATH" daily \
-            --popular-pages 1 --issue-limit 50 --popular-limit 50 \
+            --popular-pages "$POPULAR_PAGES" \
+            --issue-limit "$ISSUE_LIMIT" \
+            --popular-limit "$POPULAR_LIMIT" \
             --max-main-pages 1 --max-reply-pages 1 \
             --outdir "$RUNNER_TEMP/dist" \
             --formats piliplus,csv,canonical,piliplus-new \
