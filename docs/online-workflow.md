@@ -65,7 +65,7 @@ Issue Form 的标签固定为 `video-request`，字段：
    - `request:queued`：至少一个入队
    - `request:duplicate`：全部已存在
    - `request:invalid`：格式错误或超配额
-5. 每日任务处理完该视频后，再回评一次结果（状态、账号数、新增评论、Release）。
+5. 每日任务处理完该视频后，再回评一次结果（状态、本次账号/评论、该视频累计、Release）。
    为避免 partial 视频连续多天续跑时刷屏，只在「首次处理」和「完成/失败」时回评，最多两条。
 6. 同一 Issue 不重复入队；重复提交只提示状态。
 

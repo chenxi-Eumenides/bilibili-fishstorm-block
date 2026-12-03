@@ -449,11 +449,14 @@ def cmd_daily(args) -> int:
         check_count = int(video.get("check_count") or 0)
         if status not in ("complete", "failed") and check_count > 1:
             continue
+        totals = repo.video_stats(conn, result["bvid"])
         summary["issue_updates"].append({
             "issue_number": video["issue_number"],
             "bvid": result["bvid"],
             "status": status,
             "accounts": result.get("accounts", 0),
+            "video_accounts": totals["accounts"],
+            "video_comments": totals["comments"],
             "new_accounts": result.get("new_accounts", 0),
             "new_comments": result.get("new_comments", 0),
             "stop_reason": result.get("sampling", {}).get("stop_reason", ""),

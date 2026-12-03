@@ -105,6 +105,8 @@ jobs:
             bvid="$(jq -r '.bvid' <<<"$item")"
             status="$(jq -r '.status' <<<"$item")"
             accounts="$(jq -r '.accounts' <<<"$item")"
+            video_accounts="$(jq -r '.video_accounts // 0' <<<"$item")"
+            video_comments="$(jq -r '.video_comments // 0' <<<"$item")"
             new_accounts="$(jq -r '.new_accounts' <<<"$item")"
             new_comments="$(jq -r '.new_comments' <<<"$item")"
             reason="$(jq -r '.stop_reason // ""' <<<"$item")"
@@ -114,8 +116,8 @@ jobs:
               failed) label="本次失败" ;;
               *) label="$status" ;;
             esac
-            body="$(printf '### 视频处理结果\n\n- BV：`%s`\n- 状态：%s\n- 本次涉及账号：%s（新增 %s）\n- 本次新增评论：%s\n- 采样说明：%s\n- 当日 Release：`%s`\n\n> 结果为启发式筛查，可能不完整，仅供导入参考。\n' \
-              "$bvid" "$label" "$accounts" "$new_accounts" "$new_comments" "${reason:-无}" "$tag")"
+            body="$(printf '### 视频处理结果\n\n- BV：`%s`\n- 状态：%s\n- 本次涉及账号：%s（新增 %s）\n- 本次新增评论：%s\n- 该视频累计：账号 %s / 评论 %s\n- 采样说明：%s\n- 当日 Release：`%s`\n\n> 结果为启发式筛查，可能不完整，仅供导入参考。\n' \
+              "$bvid" "$label" "$accounts" "$new_accounts" "$new_comments" "$video_accounts" "$video_comments" "${reason:-无}" "$tag")"
             gh issue comment "$num" --body "$body"
           done
 

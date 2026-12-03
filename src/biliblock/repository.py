@@ -709,3 +709,13 @@ def database_stats(conn: sqlite3.Connection, rule_version: str) -> dict:
     for row in export_rows(conn, rule_version):
         exports[row["verdict"]] = exports.get(row["verdict"], 0) + 1
     return {**counts, "verdicts": verdicts, "exports": exports}
+
+
+def video_stats(conn: sqlite3.Connection, bvid: str) -> dict:
+    """某个视频累计采集到的账号数与评论数（跨运行）。"""
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT uid) AS accounts, COUNT(*) AS comments "
+        "FROM comments WHERE bvid = ?",
+        (bvid,),
+    ).fetchone()
+    return {"accounts": int(row["accounts"]), "comments": int(row["comments"])}
