@@ -12,6 +12,7 @@ from . import exporters as _exporters  # noqa: F401  触发导出器注册
 from . import repository as repo
 from .domain import VideoCollection
 from .registry import Collector, Scorer, exporter_filename, get_exporter
+from .risk import BudgetExceeded
 
 
 def _status_of(collection: VideoCollection) -> str:
@@ -75,6 +76,16 @@ def collect_videos(
         started = time.monotonic()
         try:
             collection = collector.collect(bvid, cursor=cursor, checkpoint=checkpoint)
+        except BudgetExceeded as exc:
+            # 预算耗尽：当前视频保持原状态（queued/partial），剩余视频不标记失败，顺延到下次
+            results.append(
+                {
+                    "bvid": bvid,
+                    "status": "budget_exhausted",
+                    "error": str(exc)[:300],
+                }
+            )
+            break
         except Exception as exc:  # 采集失败只记录，不中断批次
             repo.mark_checked(conn, bvid)
             repo.update_video_status(

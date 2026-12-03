@@ -72,6 +72,7 @@ jobs:
             echo "- 队列总量：$(jq -r '.queue.total // 0' /tmp/daily.json)"
             echo "- 请求预算已用：$(jq -r '.requests // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
+            echo "- 预算耗尽顺延：$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
             echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
             echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
             echo "- 导出：全量 $(jq -r '.export.selected // 0' /tmp/daily.json) / 新增 $(jq -r '.export.new_selected // 0' /tmp/daily.json)"
@@ -142,6 +143,7 @@ jobs:
             echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
             echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
+            echo "- 预算耗尽顺延：$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
             echo
             echo "### 导出"
             echo "- 全量屏蔽 UID：$(jq -r '.export.selected // 0' /tmp/daily.json)"

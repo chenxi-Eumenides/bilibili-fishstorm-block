@@ -146,16 +146,23 @@ def _run_collect(args, conn, ruleset) -> tuple[int, dict]:
     finally:
         collector.close()
     failed = [r for r in results if r["status"] == "failed"]
-    checked = [r for r in results if r["status"] not in ("failed", "skipped")]
-    status = "ok" if not failed else ("failed" if len(failed) == len(results) else "partial")
+    stopped = [r for r in results if r["status"] == "budget_exhausted"]
+    checked = [
+        r for r in results
+        if r["status"] not in ("failed", "skipped", "budget_exhausted")
+    ]
+    status = "ok" if not failed and not stopped else (
+        "failed" if failed and len(failed) == len(results) else "partial"
+    )
     summary = {
         "run_id": run_id,
         "mode": "cookie" if cookie else "anonymous",
         "requests": getattr(collector, "requests_used", 0),
         "min_interval_hours": interval,
         "checked": len(checked),
-        "skipped": len(results) - len(checked) - len(failed),
+        "skipped": len(results) - len(checked) - len(failed) - len(stopped),
         "failed": len(failed),
+        "budget_exhausted": len(stopped),
         "videos": results,
     }
     repo.finish_run(conn, run_id, status=status, summary=summary)
@@ -425,9 +432,10 @@ def cmd_daily(args) -> int:
         finally:
             collector.close()
         failed = [r for r in results if r["status"] == "failed"]
+        stopped = [r for r in results if r["status"] == "budget_exhausted"]
         repo.finish_run(
             conn, run_id,
-            status="ok" if not failed else "partial",
+            status="ok" if not failed and not stopped else "partial",
             summary={"videos": results},
         )
         summary.update({
@@ -435,6 +443,7 @@ def cmd_daily(args) -> int:
             "mode": "cookie" if cookie else "anonymous",
             "requests": getattr(collector, "requests_used", 0),
             "failed": len(failed),
+            "budget_exhausted": len(stopped),
             "videos": results,
         })
 

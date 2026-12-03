@@ -11,6 +11,7 @@ from biliblock.db import connect
 from biliblock.domain import AccountRecord, CommentRecord, VideoCollection
 from biliblock.exporters import format_piliplus  # noqa: F401  触发注册
 from biliblock.registry import collector_names, exporter_names, scorer_names
+from biliblock.risk import BudgetExceeded
 from biliblock.rules import load_rules
 from biliblock.scorers import RuleScorer
 from biliblock.service import collect_videos, export_all, score_accounts
@@ -178,3 +179,32 @@ def test_complete_video_ignores_stale_cursor(tmp_path: Path) -> None:
     collect_videos(conn, run_id="new", collector=collector, bvids=["BV5"])
 
     assert collector.cursor is None
+
+
+class BudgetStopCollector:
+    """第一个视频就耗尽预算，用于验证不会把剩余视频标记为 failed。"""
+
+    name = "budget-stop"
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def collect(self, bvid: str, *, cursor=None, checkpoint=None):
+        self.calls.append(bvid)
+        raise BudgetExceeded("预算耗尽")
+
+
+def test_budget_exhausted_stops_batch_without_failing_rest(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    collector = BudgetStopCollector()
+    repo.upsert_video(conn, bvid="BV2", status="queued")
+    repo.start_run(conn, run_id="r-budget", mode="anonymous", rule_version=ruleset.version)
+
+    results = collect_videos(
+        conn, run_id="r-budget", collector=collector, bvids=["BV1", "BV2"]
+    )
+
+    assert [r["status"] for r in results] == ["budget_exhausted"]
+    assert collector.calls == ["BV1"]
+    assert repo.get_video(conn, "BV2")["status"] == "queued"
