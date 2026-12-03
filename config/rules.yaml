@@ -1,0 +1,111 @@
+# 账号风险评分规则
+#
+# 从 Android skill (piliblock.py) 的硬编码 RULES 迁移而来。
+# 修改规则后必须跑 `biliblock selftest` 和 pytest 回归。
+#
+# 计分语义（与旧脚本一致）：
+#   - 同一规则 ID 在同一字段内只计一次；
+#   - comment 字段：对每条评论分别计分，取最高分的那一条评论的命中集合；
+#   - dynamic 字段：只看前 dynamic_limit 条动态，命中规则去重后累加；
+#   - 其余标量字段：命中即累加；
+#   - review 字段（人工复核）优先于自动判定。
+
+schema_version: 1
+rule_version: "1.0.0"
+
+thresholds:
+  confirm: 10   # >= confirm 判定 block
+  suspect: 7    # >= suspect 判定 uncertain，7~9 需人工/补动态复核
+
+scoring:
+  dynamic_limit: 3
+  comment_policy: best_comment   # 多评论取最高分
+  max_dynamic_bonus: 7           # 用于 partial 阶段估算上界
+  max_signature_bonus: 0
+
+fields: [level, name, comment, dynamic, signature, uid]
+
+rules:
+  # ---- 等级 ----
+  - id: lv_le2
+    field: level
+    weight: 7
+    test: { op: lte, value: 2 }
+  - id: lv_eq3
+    field: level
+    weight: 5
+    test: { op: eq, value: 3 }
+
+  # ---- 昵称 ----
+  - id: name_10
+    field: name
+    weight: 10
+    regex: "肥鱼|白饭"
+  - id: name_5
+    field: name
+    weight: 5
+    regex: "家的.{0,4}鱼"
+  - id: name_3
+    field: name
+    weight: 3
+    regex: "鲸|魚|鱼|鲸鱼"
+
+  # ---- 评论 ----
+  - id: cmt_10_bracket
+    field: comment
+    weight: 10
+    regex: "「[^「」]{1,30}」"
+  - id: cmt_10_bi_hai
+    field: comment
+    weight: 10
+    regex: "这.{1,8}比.{1,8}还"
+  - id: cmt_10_bi_geng
+    field: comment
+    weight: 10
+    regex: "这.{1,8}比.{1,8}更"
+  - id: cmt_10_yinggai
+    field: comment
+    weight: 10
+    regex: "真正.{1,6}该.{1,6}的是"
+  - id: cmt_10_benmiao
+    field: comment
+    weight: 10
+    regex: "本喵"
+  - id: cmt_7_bushi
+    field: comment
+    weight: 7
+    regex: "不是[^。！？\\n]{1,10}[，,]?是"
+  - id: cmt_7_wo_ren
+    field: comment
+    weight: 7
+    regex: "这[^。！？\\n]{1,12}[，,]?我认"
+  - id: cmt_7_bi_shizai
+    field: comment
+    weight: 7
+    regex: "比[^。！？\\n]{1,12}[，,]?实在"
+  - id: cmt_7_zhun
+    field: comment
+    weight: 7
+    regex: "用得准"
+  - id: cmt_5_benyu
+    field: comment
+    weight: 5
+    regex: "本鱼"
+  - id: cmt_3_dash
+    field: comment
+    weight: 3
+    regex: "——"
+  - id: cmt_1_buguo
+    field: comment
+    weight: 1
+    regex: "不过"
+  - id: cmt_1_shizai
+    field: comment
+    weight: 1
+    regex: "实在"
+
+  # ---- 动态 ----
+  - id: dyn_bracket
+    field: dynamic
+    weight: 7
+    regex: "^【[^】]{1,40}】"

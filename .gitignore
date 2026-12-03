@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Local data / credentials
+data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+cookie*.json
+.env
+.env.*
+run/
+out/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Source package
+*.zip
