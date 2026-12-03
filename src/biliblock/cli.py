@@ -552,7 +552,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--popular-limit", type=int, default=50)
     p.add_argument("--skip-discover", action="store_true", help="跳过热门发现（测试用）")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
     _add_collector_opts(p)
     # 每日 100 个视频要控制请求量：默认 1 页主评论 + 每楼 1 页
     p.set_defaults(func=cmd_daily, max_main_pages=1, max_reply_pages=1)
@@ -563,7 +563,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export", help="导出屏蔽名单")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
     p.add_argument(
         "--include-uncertain", action="store_true", help="把 7~9 分也加入导出（默认不加）"
     )
@@ -573,7 +573,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_collect_args(p)
     p.add_argument("--scorer", default="rules")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,canonical,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
     p.add_argument("--include-uncertain", action="store_true")
     p.set_defaults(func=cmd_run)
 

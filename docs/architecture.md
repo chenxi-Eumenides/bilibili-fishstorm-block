@@ -11,7 +11,7 @@
 1. 采集评论区（主评论 + 楼中楼）的公开账号信息与评论文本；
 2. 用可配置规则给账号打分，区分 `block` / `uncertain` / `pass`；
 3. 把证据、判定、人工覆盖持久化到 SQLite，跨天累积、幂等去重；
-4. 从数据库生成多种可导入文件（PiliPlus、CSV、canonical JSON，后续可扩展）；
+4. 从数据库生成可导入文件（PiliPlus、CSV；canonical JSON 可选）；
 5. 本地 CLI 可一键跑完整流程；未来由 GitHub Actions 每日定时执行并发布 Release。
 
 ### 非目标
@@ -328,7 +328,7 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 - `piliplus_blocklist_YYYY-MM-DD.json`：全量，PiliPlus 直接导入。
 - `piliplus_blocklist_YYYY-MM-DD_new.json`：本次新增。
 - `biliblock_blocklist_YYYY-MM-DD.csv`：人工审阅 / 其他工具。
-- `biliblock_blocklist_YYYY-MM-DD.json`：canonical 源数据。
+- `biliblock_blocklist_YYYY-MM-DD.json`：canonical 源数据（可选，默认不发布）。
 - `biliblock.sqlite3`：完整数据库快照（可选，供研究者）。
 - `sampling-report.json`：每个视频的采样完整度、错误码。
 - Release tag：`daily-YYYY-MM-DD`；同日重跑用 `daily-YYYY-MM-DD.N`。

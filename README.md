@@ -28,11 +28,13 @@
 |---|---|
 | `piliplus_blocklist_YYYY-MM-DD.json` | 全量 UID，PiliPlus 本地黑名单直接导入 |
 | `piliplus_blocklist_YYYY-MM-DD_new.json` | 最近新增 UID（可选） |
-| `biliblock_blocklist_YYYY-MM-DD.csv` / `.json` | CSV 与带元数据的 JSON |
+| `biliblock_blocklist_YYYY-MM-DD.csv` | CSV，便于审阅或其他工具 |
 
 名单只包含 UID 与聚合信息，不包含昵称、签名、评论原文。导入前请自行复核。
 
 文件名规则：目标软件有强制文件名要求的，按软件要求；其余统一为 `<软件名>_blocklist_<导出日期>`（如 `piliplus_blocklist_2026-12-03.json`）。
+
+需要 canonical JSON 时，可在本地用 `--formats canonical` 额外导出。
 
 ## 文档
 

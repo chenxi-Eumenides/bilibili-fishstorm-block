@@ -23,7 +23,7 @@
   ├─ 取 queued popular 最多 50 个
   ├─ 逐个采集（1 页主评论 + 每楼 1 页）
   ├─ 评分（7–9 分不导出）
-  ├─ 导出 PiliPlus / CSV / canonical
+  ├─ 导出 PiliPlus / CSV
   ├─ 提交 data 分支
   └─ 创建 Release daily-YYYY-MM-DD
 ```
@@ -91,7 +91,7 @@ Issue Form 标题 `[申诉] `，只填 UID：
   - `piliplus_blocklist_YYYY-MM-DD.json`（**全量** block，主文件）
   - `piliplus_blocklist_YYYY-MM-DD_new.json`（最近 26 小时新增，可选增量）
   - `biliblock_blocklist_YYYY-MM-DD.csv`（全量）
-  - `biliblock_blocklist_YYYY-MM-DD.json`（全量 canonical）
+- canonical JSON 默认不发布；需要时用 `--formats canonical` 本地导出。
 - 不上传 SQLite；数据库只在 data 分支。
 - Release 说明包含：
   - 本次运行：热门新发现、处理队列、新增账号/评论、失败数

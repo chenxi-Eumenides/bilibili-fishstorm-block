@@ -58,7 +58,7 @@ jobs:
             --popular-limit "$POPULAR_LIMIT" \
             --max-main-pages 1 --max-reply-pages 1 \
             --outdir "$RUNNER_TEMP/dist" \
-            --formats piliplus,csv,canonical,piliplus-new \
+            --formats piliplus,csv,piliplus-new \
             | tee /tmp/daily.json
 
       - name: 写入 Step Summary
