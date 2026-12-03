@@ -68,7 +68,9 @@ GET https://api.bilibili.com/x/v2/reply/reply
 
 ### 1.3 待验证
 
-- GitHub Actions 出口 IP 下的成功率与可持续页数（需在真实 Actions 环境跑一次小样本）。
+- GitHub Actions 出口：**已实测**（2026-12-03）：`/x/web-interface/view` 返回 HTTP 412，
+  但 `/x/v2/reply/main` 与 `/x/frontend/finger/spi` 返回 200。
+  因此采集器不再依赖 view 接口，改用本地 BV→AID 算法转换（`collector/bv.py`）；probe 已成功采集。
 - 高请求量下的阈值：15 页未触发风控，不代表 200 页安全。
 - `mode=2`（时间序）与 `mode=3`（热度序）的差异；采集期间新评论会改变分页。
 - 被折叠/审核删除的评论不会出现在列表中，`all_count` 与实际可得条数存在差异。
