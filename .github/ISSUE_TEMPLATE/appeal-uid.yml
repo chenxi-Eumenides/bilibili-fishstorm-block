@@ -12,16 +12,16 @@ body:
         - 第 3 次起：永久排除。
         不人工审核；理由必填，但不会用于审核。
   - type: input
-    id: uid
     attributes:
+      id: uid
       label: UID
       description: 只填一个纯数字 UID
       placeholder: "123456"
     validations:
       required: true
   - type: textarea
-    id: reason
     attributes:
+      id: reason
       label: 申诉理由
       description: 必填；仅作记录，不会人工审核
       placeholder: "该账号是正常用户 / 误判"

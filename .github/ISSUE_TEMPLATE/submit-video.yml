@@ -9,8 +9,8 @@ body:
         填写 BV 号即可，每行一个，最多 5 个。
         处理完成后会在本 Issue 回复结果；已存在的视频不会重复入队。
   - type: textarea
-    id: bvids
     attributes:
+      id: bvids
       label: BV 号
       description: 每行一个，最多 5 个
       placeholder: "BV1xx411c7mD"
