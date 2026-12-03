@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-# test 比较仅支持这两种操作符，且只允许用于 level 字段（与旧脚本一致）
+# test 比较仅支持这两种操作符，且只允许用于 level 字段
 _ALLOWED_TEST_OPS = ("lte", "eq")
 _TEST_ONLY_FIELD = "level"
 
@@ -123,7 +123,7 @@ def load_rules(path: str | Path = "config/rules.yaml") -> RuleSet:
     max_dynamic_bonus = _require_int(scoring, "max_dynamic_bonus", f"{p}: scoring")
     max_signature_bonus = _require_int(scoring, "max_signature_bonus", f"{p}: scoring")
 
-    # ---- 字段顺序（决定计分顺序，需与旧脚本 FIELD_ORDER 一致）----
+    # ---- 字段顺序（决定计分顺序）----
     fields_raw = _require(data, "fields", str(p))
     if isinstance(fields_raw, list) and all(isinstance(x, str) and x for x in fields_raw):
         fields = tuple(fields_raw)

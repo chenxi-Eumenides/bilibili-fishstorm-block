@@ -1,6 +1,6 @@
-"""账号评分引擎：移植自旧脚本 piliblock.py 的 Engine 类。
+"""账号评分引擎。
 
-计分口径（与旧脚本一致）：
+计分口径：
   - 按 ruleset.fields 的顺序遍历字段，只计 weight > 0 的规则；
   - comment 字段：对每条评论分别计分，取最高分评论的命中集合；
   - dynamic 字段：只看前 dynamic_limit 条动态，同规则命中去重后累加；
@@ -38,7 +38,7 @@ def norm_level(value: Any) -> int | None:
 
 
 def _hit(rule: Rule, value: Any) -> bool:
-    """单规则单值是否命中。None 一律不命中（与旧脚本 _hit 一致）。"""
+    """单规则单值是否命中。None 一律不命中。"""
     if value is None:
         return False
     if rule.test is not None:

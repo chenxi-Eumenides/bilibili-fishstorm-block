@@ -23,8 +23,6 @@ out/
 .idea/
 .vscode/
 
-# Source package
-*.zip
 
 # Build output
 dist/

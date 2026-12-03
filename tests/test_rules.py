@@ -37,7 +37,7 @@ def _write(tmp_path: Path, text: str) -> Path:
 
 
 def test_load_real_rules() -> None:
-    """真实 config/rules.yaml 加载成功且阈值/字段与旧脚本一致。"""
+    """真实 config/rules.yaml 加载成功且阈值/字段符合配置。"""
     rs = load_rules(RULES_PATH)
     assert rs.version == "1.0.0"
     assert (rs.confirm, rs.suspect) == (10, 7)

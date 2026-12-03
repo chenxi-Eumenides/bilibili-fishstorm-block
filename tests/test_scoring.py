@@ -1,4 +1,4 @@
-"""评分引擎回归测试：用例全部迁移自旧脚本 piliblock.py 的 cmd_selftest。"""
+"""评分引擎回归测试。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def ruleset() -> RuleSet:
     return load_rules(RULES_PATH)
 
 
-# ---- 旧脚本 rule_cases：单条评论的命中分 ----
+# ---- 单条评论的规则命中分 ----
 # (说明, 评论文本, 期望分数)
 RULE_CASES = [
     ("不是xx是xx（无逗号）", "不是AI是真人", 7),
@@ -41,7 +41,7 @@ def test_rule_cases(ruleset: RuleSet, label: str, text: str, want: int) -> None:
     assert sum(m["weight"] for m in matched) == want
 
 
-# ---- 旧脚本 cases：完整 decide 断言（verdict + score）----
+# ---- 完整 decide 断言（verdict + score）----
 # (说明, 账号, 期望判定, 期望分数)
 DECIDE_CASES = [
     (
@@ -117,7 +117,7 @@ def test_decide_cases(
     assert set(d) == {"uid", "verdict", "score", "matched", "stage"}
 
 
-# ---- 旧脚本 norm_uid / norm_level 用例 ----
+# ---- norm_uid / norm_level 用例 ----
 @pytest.mark.parametrize(
     ("label", "got", "want"),
     [
@@ -131,7 +131,7 @@ def test_norm(label: str, got: tuple, want: tuple) -> None:
     assert got == want, f"{label}: {got!r}"
 
 
-# ---- 补充：partial_score 与 review 优先（旧脚本语义的边界覆盖）----
+# ---- 补充：partial_score 与 review 优先 ----
 def test_partial_score_ignores_dynamic_and_signature(ruleset: RuleSet) -> None:
     acct = {
         "level": 2,

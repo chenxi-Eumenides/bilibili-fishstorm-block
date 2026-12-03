@@ -78,7 +78,7 @@ sequenceDiagram
 ├── pyproject.toml
 ├── README.md
 ├── config/
-│   └── rules.yaml              # 评分规则（已从旧脚本迁移）
+│   └── rules.yaml              # 评分规则
 ├── src/biliblock/
 │   ├── cli.py                  # 命令入口：collect / score / export / run / override
 │   ├── service.py              # 编排：采集 → 评分 → 导出
@@ -90,7 +90,7 @@ sequenceDiagram
 │   ├── repository.py           # 幂等 upsert、查询、人工覆盖
 │   ├── domain.py               # dataclass：Video / Account / Comment / Verdict / Run
 │   ├── rules.py                # YAML 规则加载与校验
-│   ├── scoring.py              # 计分引擎（已迁移）
+│   ├── scoring.py              # 计分引擎
 │   ├── scorers.py              # 内置 RuleScorer
 │   ├── collector/
 │   │   ├── client.py           # HTTP 客户端、风控码识别
@@ -274,7 +274,7 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 
 ## 7. 评分层
 
-规则文件：`config/rules.yaml`，包含 `rule_version`、阈值、字段策略和规则列表。已从旧脚本完整迁移：
+规则文件：`config/rules.yaml`，包含 `rule_version`、阈值、字段策略和规则列表：
 
 - 等级 1-2 级 +7，3 级 +5；
 - 昵称：`肥鱼|白饭` +10，`家的.{0,4}鱼` +5，`鲸|魚|鱼|鲸鱼` +3；

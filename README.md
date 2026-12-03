@@ -4,7 +4,7 @@
 
 给定 B 站视频 BV 号，匿名采集评论区账号，按可配置规则打分，生成可直接导入的屏蔽名单。
 
-> 当前状态：**本地 MVP 可用**（采集 → 入库 → 评分 → 导出全链路已跑通，123 个测试）。
+> 当前状态：**本地 MVP 可用**（采集 → 入库 → 评分 → 导出全链路已跑通，138 个测试）。
 > GitHub Actions 自动化暂未启用，功能稳定后再公开仓库并接入。
 
 ## 能做什么
@@ -94,7 +94,7 @@ uv run python -m biliblock override --uid 123456 --decision allow --reason "正�
 
 ## 评分
 
-规则见 [`config/rules.yaml`](config/rules.yaml)，从原 Android skill 完整迁移：
+规则见 [`config/rules.yaml`](config/rules.yaml)：
 
 | 字段 | 规则示例 | 分值 |
 |---|---|---|
@@ -159,18 +159,14 @@ docs/
   duplicates.md         重复检查评估与规避
   database-size.md      数据库大小与增长评估
   online-workflow.md    GitHub 在线工作方式
-reference/original-skill/  原始 Android skill 存档
-tests/                  123 个测试，无真实网络请求
+tests/                  138 个测试，无真实网络请求
 ```
 
 ## 已知限制
 
 - 匿名采集会受 B 站风控与出口 IP 影响；失败时任务标记为 `partial`/`failed`，不代表「没有可疑账号」。
-- GitHub Actions 共享 IP 的可用性尚未实测。
+- GitHub Actions 已实测：view 接口会被 412 拦截，采集器已改为本地 BV→AID 转换，评论接口可正常访问。
 - 热门列表每页最多 50 条，总量动态（当前约 600–700 条）；默认只取 1 页。
 - 账号动态补全（把 7 分推到 10 分）尚未实现，当前 7–9 分一律留待人工复核。
 - 评分是启发式，不构成平台结论；导入前请自行复核。
 
-## 致谢
-
-评分规则与流程来自 Android DSH skill `piliplus-block`（存档于 `reference/original-skill/`）。

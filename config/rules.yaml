@@ -1,9 +1,8 @@
 # 账号风险评分规则
 #
-# 从 Android skill (piliblock.py) 的硬编码 RULES 迁移而来。
 # 修改规则后必须跑 `biliblock selftest` 和 pytest 回归。
 #
-# 计分语义（与旧脚本一致）：
+# 计分语义：
 #   - 同一规则 ID 在同一字段内只计一次；
 #   - comment 字段：对每条评论分别计分，取最高分的那一条评论的命中集合；
 #   - dynamic 字段：只看前 dynamic_limit 条动态，命中规则去重后累加；

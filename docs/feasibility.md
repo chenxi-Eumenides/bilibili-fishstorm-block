@@ -64,7 +64,7 @@ GET https://api.bilibili.com/x/v2/reply/reply
 - `page.count=441` 与实际条数一致；
 - 同样无需 Cookie、无需签名。
 
-> 与旧 Android skill 的结论（「匿名 reply/reply 只给第 1 页」）冲突。旧脚本当时可能未带 `sort=1`，或受当时接口/风控状态影响。以本次实测为准，但保留匿名降级开关。
+> 早期实践曾认为匿名 `reply/reply` 只给第 1 页；本次实测否定该结论。仍保留匿名降级开关以应对接口变化。
 
 ### 1.3 待验证
 
