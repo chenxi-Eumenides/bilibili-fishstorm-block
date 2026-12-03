@@ -27,4 +27,12 @@ jobs:
             --description "视频已在库中" --force >/dev/null 2>&1 || true
           gh label create "request:invalid" --color "5319E7" \
             --description "BV 无效或超出配额" --force >/dev/null 2>&1 || true
+          gh label create "appeal" --color "D93F0B" \
+            --description "UID 申诉" --force >/dev/null 2>&1 || true
+          gh label create "appeal:removed" --color "FBCA04" \
+            --description "已临时移出名单" --force >/dev/null 2>&1 || true
+          gh label create "appeal:permanent" --color "B60205" \
+            --description "已永久排除" --force >/dev/null 2>&1 || true
+          gh label create "appeal:invalid" --color "5319E7" \
+            --description "申诉 UID 无效" --force >/dev/null 2>&1 || true
           echo "labels ready"

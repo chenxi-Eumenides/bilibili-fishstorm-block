@@ -202,6 +202,15 @@ CREATE TABLE manual_overrides (
   expires_at   TEXT
 );
 
+-- 申诉：不参与评分，只在导出时过滤
+CREATE TABLE appeals (
+  uid       INTEGER PRIMARY KEY,
+  count     INTEGER NOT NULL DEFAULT 0,
+  first_at  TEXT NOT NULL,
+  last_at   TEXT NOT NULL,
+  permanent INTEGER NOT NULL DEFAULT 0   -- count >= 3 时置 1
+);
+
 -- 运行记录
 CREATE TABLE runs (
   run_id       TEXT PRIMARY KEY,
@@ -334,6 +343,7 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 | `issue-submit.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
 | `daily-bili.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
 | `manual-cookie-bili.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
+| `appeal-submit.yml` | `issues: opened`（标签 `appeal`） | `issues: write`, `contents: write` | UID 申诉：立即移出，3 次永久排除 |
 
 安全约束：
 

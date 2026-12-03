@@ -27,6 +27,7 @@ flowchart LR
 - 新鲜度窗口：默认跳过 48 小时内检查过的视频，避免重复抓取。
 - 热门发现：每日取热门列表第 1 页（50 条）入队，按队列采集。
 - 幂等入库：重复跑同一视频不会重复插入账号/评论。
+- 申诉通道：提交 UID 立即从当前名单移除；累计 3 次后永久排除。
 - 规则外置：昵称、等级、评论文本、动态多字段计分，改规则不动代码。
 - 可审计：判定带规则版本、命中规则、来源视频、采样完整度。
 - 可扩展：采集器 / 评分器 / 导出器都是注册表插件，见 [`docs/extending.md`](docs/extending.md)。
@@ -75,6 +76,8 @@ uv run python -m biliblock run --queued --limit 50 --min-interval-hours 48
 uv run python -m biliblock override --uid 123456 --decision block --reason "人工复核确认"
 # 误判放行（不会再出现在导出中）
 uv run python -m biliblock override --uid 123456 --decision allow --reason "正常用户"
+# 申诉：立即移出名单，累计 3 次永久排除
+uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 ```
 
 ## 命令
@@ -89,6 +92,7 @@ uv run python -m biliblock override --uid 123456 --decision allow --reason "正�
 | `run` | collect + score + export |
 | `status` | 视频、到期、判定、账号、评论计数 |
 | `override` | 人工 block/allow，优先于自动判定 |
+| `appeal` | 记录 UID 申诉：立即移出，3 次后永久排除 |
 
 通用参数：`--db`、`--rules config/rules.yaml`、`--risk config/risk.yaml`。
 

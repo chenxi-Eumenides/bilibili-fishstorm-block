@@ -1,0 +1,143 @@
+name: 申诉处理
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+# 与每日任务共用写锁，避免同时写 data 分支
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  appeal:
+    # 标签可能尚未创建，标题前缀作为兜底
+    if: >-
+      contains(github.event.issue.labels.*.name, 'appeal') ||
+      startsWith(github.event.issue.title, '[申诉]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: 安装依赖
+        run: uv sync
+
+      - name: 准备数据分支
+        run: bash scripts/data_branch.sh prepare "$RUNNER_TEMP/data"
+
+      - name: 提取 UID
+        id: uid
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          # Issue Form 的 "### UID" 下一行优先；找不到再取正文里第一个 4~20 位数字
+          UID="$(printf '%s\n' "$ISSUE_BODY" | awk '
+            tolower($0) ~ /^### *uid/ { found = 1; next }
+            found && NF { print; exit }
+          ')"
+          if ! printf '%s' "$UID" | grep -qE '^[0-9]{4,20}$'; then
+            UID="$(printf '%s\n' "$ISSUE_BODY" | grep -oE '[0-9]{4,20}' | head -n 1 || true)"
+          fi
+          if ! printf '%s' "$UID" | grep -qE '^[0-9]{4,20}$'; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "value=$UID" >> "$GITHUB_OUTPUT"
+
+      - name: 记录申诉
+        id: appeal
+        if: steps.uid.outputs.found == 'true'
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          UID: ${{ steps.uid.outputs.value }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ACTOR: ${{ github.event.issue.user.login }}
+        run: |
+          set -euo pipefail
+          uv run python -m biliblock --db "$DB_PATH" appeal \
+            --uid "$UID" --actor "$ACTOR" --issue-number "$ISSUE_NUMBER" \
+            > /tmp/appeal.json
+          cat /tmp/appeal.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 提交数据分支
+        if: steps.uid.outputs.found == 'true'
+        run: |
+          bash scripts/data_branch.sh commit "$RUNNER_TEMP/data" \
+            "appeal #${{ github.event.issue.number }}: uid ${{ steps.uid.outputs.value }}"
+
+      - name: 立即刷新当前 Release 名单
+        if: steps.uid.outputs.found == 'true'
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          uv run python -m biliblock --db "$DB_PATH" export \
+            --outdir "$RUNNER_TEMP/dist" \
+            --formats piliplus,csv,canonical,piliplus-new
+          tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          if [ -n "$tag" ]; then
+            gh release upload "$tag" "$RUNNER_TEMP/dist/"* --clobber
+            echo "updated release: $tag" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no release to update" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 未找到 UID 时回复
+        if: steps.uid.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          gh label create "appeal:invalid" --force >/dev/null 2>&1 || true
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "未找到有效 UID：请填写纯数字 UID（4~20 位），例如 123456。"
+          gh issue edit "$ISSUE_NUMBER" --add-label "appeal:invalid"
+
+      - name: 回复申诉结果
+        if: steps.uid.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          for label in "appeal:removed" "appeal:permanent"; do
+            gh label create "$label" --force >/dev/null 2>&1 || true
+          done
+
+          uid="$(jq -r '.uid' /tmp/appeal.json)"
+          count="$(jq -r '.count' /tmp/appeal.json)"
+          permanent="$(jq -r '.permanent' /tmp/appeal.json)"
+          listed="$(jq -r '.was_listed' /tmp/appeal.json)"
+
+          if [ "$permanent" = "true" ]; then
+            action="已永久排除，后续扫描不会再加入"
+            label="appeal:permanent"
+          elif [ "$listed" = "true" ]; then
+            action="已从当前名单移除（24 小时内有效）"
+            label="appeal:removed"
+          else
+            action="该 UID 当前不在名单中，已记录申诉"
+            label="appeal:removed"
+          fi
+
+          body="$(printf '### 申诉结果\n\n- UID：`%s`\n- 处理：%s\n- 申诉次数：%s / 3\n\n%s\n\n> 第 1、2 次只临时移除；后续扫描再次命中会重新加入。第 3 次起永久排除。\n' \
+            "$uid" "$action" "$count" \
+            "如果这是第 3 次申诉，将不再加入名单。")"
+          gh issue comment "$ISSUE_NUMBER" --body "$body"
+          gh issue edit "$ISSUE_NUMBER" --add-label "$label"

@@ -277,6 +277,7 @@ def cmd_status(args) -> int:
                 "verdicts": {r["verdict"]: r["n"] for r in verdicts},
                 "accounts": conn.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"],
                 "comments": conn.execute("SELECT COUNT(*) n FROM comments").fetchone()["n"],
+                "appeals": conn.execute("SELECT COUNT(*) n FROM appeals").fetchone()["n"],
             },
             ensure_ascii=False,
         )
@@ -475,6 +476,18 @@ def cmd_daily(args) -> int:
     return 0
 
 
+def cmd_appeal(args) -> int:
+    """记录申诉：立即从当前导出移出；累计 3 次永久排除。"""
+    conn, ruleset = _open(args)
+    rows = repo.export_rows(conn, ruleset.version)
+    was_listed = any(row["uid"] == args.uid and row["verdict"] == "block" for row in rows)
+    result = repo.record_appeal(conn, args.uid)
+    result["was_listed"] = was_listed
+    print(json.dumps(result, ensure_ascii=False))
+    conn.close()
+    return 0
+
+
 def _add_collector_opts(p: argparse.ArgumentParser) -> None:
     """采集器通用参数（collect / run / daily 共用）。"""
     p.add_argument("--collector", default="bilibili", help="采集器名称")
@@ -576,6 +589,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--issue-number", type=int, default=None)
     p.add_argument("--expires-at", default=None, help="ISO8601，可省略")
     p.set_defaults(func=cmd_override)
+
+    p = sub.add_parser("appeal", help="记录申诉：立即移出名单，3 次后永久排除")
+    p.add_argument("--uid", type=int, required=True)
+    p.add_argument("--actor", default="issue")
+    p.add_argument("--issue-number", type=int, default=None)
+    p.set_defaults(func=cmd_appeal)
     return ap
 
 

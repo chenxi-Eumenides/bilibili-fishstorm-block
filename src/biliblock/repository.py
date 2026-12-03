@@ -25,6 +25,10 @@ _CHUNK = 500
 # 评分引擎取用的最大评论条数（最近优先）
 _MAX_SCORING_COMMENTS = 20
 
+# 申诉：最近 N 小时内从导出名单移除；累计 N 次后永久排除
+_APPEAL_WINDOW_HOURS = 24
+_APPEAL_PERMANENT_COUNT = 3
+
 # list_due_videos 的默认状态集：排除 in_progress / blocked
 # （进行中的不该重复排队，blocked 是人工封存、不再自动采集）
 _DUE_STATUSES_DEFAULT: tuple[str, ...] = ("queued", "partial", "failed", "complete")
@@ -687,7 +691,67 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
                 bvids.setdefault(int(row[0]), set()).add(str(row[1]))
         for item in out:
             item["source_bvids"] = sorted(bvids.get(item["uid"], ()))
+
+    # 申诉过滤：永久排除，或申诉后 24 小时内临时移出（不影响评分结果）
+    appeals = {
+        int(row["uid"]): {
+            "count": int(row["count"]),
+            "last_at": row["last_at"],
+            "permanent": bool(row["permanent"]),
+        }
+        for row in conn.execute("SELECT uid, count, last_at, permanent FROM appeals")
+    }
+    if appeals:
+        cutoff = (_parse_iso(now) - timedelta(hours=_APPEAL_WINDOW_HOURS)).strftime(_ISO_FMT)
+        out = [
+            item
+            for item in out
+            if not _appeal_suppressed(appeals.get(item["uid"]), cutoff)
+        ]
     return out
+
+
+def _appeal_suppressed(appeal: dict | None, cutoff: str) -> bool:
+    """判断某 UID 是否因申诉被排除。"""
+    if not appeal:
+        return False
+    if appeal["permanent"] or appeal["count"] >= _APPEAL_PERMANENT_COUNT:
+        return True
+    last_at = appeal["last_at"]
+    return bool(last_at) and last_at > cutoff
+
+
+def record_appeal(conn: sqlite3.Connection, uid: int, *, at: str | None = None) -> dict:
+    """记录一次申诉。
+
+    - 累计次数 >= 3 时永久排除；
+    - 否则最近 24 小时内从导出中移除，过期后允许再次被扫到并加入；
+    - 申诉不写入 manual_overrides，不影响评分结果。
+    """
+    now = at or utcnow()
+    conn.execute(
+        """
+        INSERT INTO appeals (uid, count, first_at, last_at, permanent)
+        VALUES (?, 1, ?, ?, 0)
+        ON CONFLICT(uid) DO UPDATE SET
+          count = count + 1,
+          last_at = excluded.last_at,
+          permanent = CASE WHEN count + 1 >= ? THEN 1 ELSE permanent END
+        """,
+        (uid, now, now, _APPEAL_PERMANENT_COUNT),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT uid, count, first_at, last_at, permanent FROM appeals WHERE uid = ?", (uid,)
+    ).fetchone()
+    return {
+        "uid": int(row["uid"]),
+        "count": int(row["count"]),
+        "first_at": row["first_at"],
+        "last_at": row["last_at"],
+        "permanent": bool(row["permanent"]),
+        "window_hours": _APPEAL_WINDOW_HOURS,
+    }
 
 
 def database_stats(conn: sqlite3.Connection, rule_version: str) -> dict:

@@ -1,0 +1,35 @@
+name: 申诉
+description: 提交被误判的 UID，立即从当前名单移除；累计 3 次后永久排除
+title: "[申诉] "
+labels: ["appeal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交后会**立即**从当前 Release 名单移除，不做人工审核。
+        - 第 1、2 次：仅临时移除，后续扫描再次命中仍会重新加入；
+        - 第 3 次起：永久排除，之后不再加入。
+        只接受 UID（纯数字），不要提交他人的个人信息。
+  - type: input
+    id: uid
+    attributes:
+      label: 要申诉的 UID
+      description: 纯数字，例如 123456
+      placeholder: "123456"
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: 申诉理由（可选）
+      description: 可以简单说明，不会用于人工审核
+      placeholder: "该账号是正常用户 / 误判"
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我理解这是自动处理，不会人工审核；累计 3 次后将永久排除
+          required: true

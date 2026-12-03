@@ -9,6 +9,7 @@
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
 | `probe-bili.yml` | 手动 | 只读 | 1 个视频、1 页、不抓楼中楼，验证 Actions 出口 IP |
 | `issue-submit.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
+| `appeal-submit.yml` | Issue opened（`appeal`） | `contents: write`, `issues: write` | 提交 UID 立即移出名单，累计 3 次永久排除 |
 | `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
 | `manual-cookie-bili.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
 
@@ -68,6 +69,19 @@ Issue Form 的标签固定为 `video-request`，字段：
 5. 每日任务处理完该视频后，再回评一次结果（状态、本次账号/评论、该视频累计、Release）。
    为避免 partial 视频连续多天续跑时刷屏，只在「首次处理」和「完成/失败」时回评，最多两条。
 6. 同一 Issue 不重复入队；重复提交只提示状态。
+
+### 申诉（不审核）
+
+Issue Form 标题 `[申诉] `，只填 UID：
+
+1. 从正文提取纯数字 UID；
+2. `appeal` 记录次数，**不写入评分**，只在导出时过滤；
+3. 第 1、2 次：从当前名单移除，24 小时内有效；过期后再次扫到会重新加入；
+4. 第 3 次：永久排除，之后不再加入；
+5. 立即重新导出并覆盖最近一个 Release 的资产；
+6. 回评处理结果，打 `appeal:removed` / `appeal:permanent` / `appeal:invalid` 标签。
+
+申诉不影响自动判定，因此临时窗口过期后不需要重跑规则，账号会按原 verdict 再次出现。
 
 ## 5. Release
 

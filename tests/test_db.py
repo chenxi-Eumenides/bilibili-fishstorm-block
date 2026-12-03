@@ -27,6 +27,7 @@ from biliblock.repository import (
     list_verdicts,
     list_videos,
     mark_checked,
+    record_appeal,
     save_collection,
     save_verdict,
     save_video_run,
@@ -748,3 +749,42 @@ def test_source_not_overwritten_by_later_discovery(tmp_path) -> None:
 
     upsert_video(conn, bvid="BVnew", source="popular")
     assert get_video(conn, "BVnew")["source"] == "popular"
+
+
+def test_appeal_temporary_then_permanent(conn: sqlite3.Connection) -> None:
+    save_collection(
+        conn,
+        run_id="run-1",
+        collection=_collection(accounts={1: _account(1)}, comments=[]),
+    )
+    save_verdict(conn, uid=1, rule_version=RULE_VERSION, score=42, verdict="block", matched=[])
+
+    assert [r["uid"] for r in export_rows(conn, RULE_VERSION)] == [1]
+
+    first = record_appeal(conn, 1)
+    assert first["count"] == 1
+    assert first["permanent"] is False
+    assert export_rows(conn, RULE_VERSION) == []  # 24h 内立即移出
+
+    # 模拟窗口过期：应允许再次加入
+    conn.execute("UPDATE appeals SET last_at = '2000-01-01T00:00:00Z' WHERE uid = 1")
+    conn.commit()
+    assert [r["uid"] for r in export_rows(conn, RULE_VERSION)] == [1]
+
+    second = record_appeal(conn, 1)
+    assert second["count"] == 2
+    assert export_rows(conn, RULE_VERSION) == []
+
+    third = record_appeal(conn, 1)
+    assert third["count"] == 3
+    assert third["permanent"] is True
+    # 永久排除：即使窗口过期也不返回
+    conn.execute("UPDATE appeals SET last_at = '2000-01-01T00:00:00Z' WHERE uid = 1")
+    conn.commit()
+    assert export_rows(conn, RULE_VERSION) == []
+
+
+def test_appeal_unknown_uid_is_allowed(conn: sqlite3.Connection) -> None:
+    result = record_appeal(conn, 999999)
+    assert result["count"] == 1
+    assert export_rows(conn, RULE_VERSION) == []
