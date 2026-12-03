@@ -58,12 +58,14 @@ def load_risk_policy(path: str | Path = DEFAULT_RISK_PATH) -> RiskPolicy:
         raise ValueError(f"{p}: 顶层必须是映射")
 
     def positive_float(key: str, default: float) -> float:
+        """取正数配置，非法时抛 ValueError。"""
         value = raw.get(key, default)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             raise ValueError(f"{p}: {key} 必须是正数")
         return float(value)
 
     def positive_int(key: str, default: int) -> int:
+        """取正整数配置，非法时抛 ValueError。"""
         value = raw.get(key, default)
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise ValueError(f"{p}: {key} 必须是正整数")
@@ -105,6 +107,7 @@ class RateLimiter:
         self._last: float | None = None
 
     def wait(self) -> None:
+        """确保距上次请求已过 min_interval 秒。"""
         if self._last is not None:
             elapsed = self._clock() - self._last
             if elapsed < self.min_interval:
@@ -120,12 +123,14 @@ class RequestBudget:
     used: int = 0
 
     def consume(self) -> None:
+        """消耗一次请求额度；超出上限抛 BudgetExceeded。"""
         if self.used >= self.max_requests:
             raise BudgetExceeded(f"本次运行请求数已达上限 {self.max_requests}")
         self.used += 1
 
     @property
     def remaining(self) -> int:
+        """剩余可用请求数。"""
         return max(0, self.max_requests - self.used)
 
 
@@ -142,11 +147,13 @@ class GuardedClient:
         self._budget = RequestBudget(policy.max_requests_per_run)
 
     def get_json(self, url: str, params: Params) -> dict:
+        """先扣预算、再限速，然后转发给底层客户端。"""
         self._budget.consume()
         self._limiter.wait()
         return self._client.get_json(url, params)
 
     def close(self) -> None:
+        """关闭底层客户端（若有 close 方法）。"""
         close = getattr(self._client, "close", None)
         if close:
             close()
@@ -159,4 +166,5 @@ class GuardedClient:
 
     @property
     def requests_used(self) -> int:
+        """已消耗的请求数。"""
         return self._budget.used

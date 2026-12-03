@@ -110,6 +110,8 @@ GET https://api.bilibili.com/x/v2/reply/reply
 | 用户动态 | `/x/polymer/web-dynamic/v1/feed/space` | 可能风控，仅作可选补全 |
 | 热门视频 | `/x/web-interface/popular` | 测试用，取样本 BV |
 
+热门列表实测：`ps` 上限 50（>50 返回 `-400`）；按 `pn` 翻页，`data.no_more` 或空页结束。当前一次抓取到第 13 页 37 条（共 637 条），总量动态（约 400–1000 条）。`discover` 默认只取 1 页 50 条。
+
 ### 2.4 WBI 签名
 
 仅在调用 `/x/v2/reply/wbi/main`、空间资料等接口时需要：

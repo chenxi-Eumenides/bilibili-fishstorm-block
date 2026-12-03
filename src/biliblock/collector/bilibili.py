@@ -36,10 +36,11 @@ class BilibiliCollector:
         self.include_replies = include_replies
         self.mode = mode
         self.progress = progress
-        self._raw = BiliClient(cookie=cookie)
+        self._raw = BiliClient(cookie=cookie, retry=self.policy.retry)
         self._client = GuardedClient(self._raw, self.policy)
 
-    def collect(self, bvid: str):
+    def collect(self, bvid: str, *, cursor: dict | None = None, checkpoint=None):
+        """采集一个视频；cursor/checkpoint 透传给底层分页逻辑。"""
         collection = collect_video(
             self._client,
             bvid,
@@ -48,15 +49,20 @@ class BilibiliCollector:
             sleep=0.0,
             include_replies=self.include_replies,
             mode=self.mode,
+            cursor=cursor,
+            checkpoint=checkpoint,
             progress=self.progress,
         )
         collection.auth_mode = self.auth_mode
+        collection.mode = self.mode
         collection.requests = self._client.requests_used
         return collection
 
     @property
     def requests_used(self) -> int:
+        """本采集器累计发出的请求数。"""
         return self._client.requests_used
 
     def close(self) -> None:
+        """关闭底层 HTTP 连接。"""
         self._client.close()

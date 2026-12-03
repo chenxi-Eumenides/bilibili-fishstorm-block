@@ -9,10 +9,14 @@
 ```python
 class Collector(Protocol):
     name: str
-    def collect(self, bvid: str) -> VideoCollection: ...
+    def collect(
+        self, bvid: str, *, cursor: dict | None = None,
+        checkpoint: Callable[[dict], None] | None = None,
+    ) -> VideoCollection: ...
 ```
 
-内置：`bilibili`（匿名 HTTP，`collector/comments.py`）。
+内置：`bilibili`（匿名 HTTP，`collector/bilibili.py`）。
+`cursor` 用于断点续跑，`checkpoint` 每页回调一次，调用方负责持久化。
 
 新增一个采集器（例如 Cookie 模式、浏览器模式、录制回放）：
 
@@ -28,7 +32,7 @@ class PlaybackCollector:
     def __init__(self, fixture_dir: str):
         self.fixture_dir = fixture_dir
 
-    def collect(self, bvid: str) -> VideoCollection:
+    def collect(self, bvid: str, *, cursor=None, checkpoint=None) -> VideoCollection:
         ...
 ```
 

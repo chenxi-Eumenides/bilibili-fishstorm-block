@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,8 +19,12 @@ from biliblock.repository import (
     export_rows,
     finish_run,
     get_video,
+    is_due,
+    latest_cursor,
+    list_due_videos,
     list_verdicts,
     list_videos,
+    mark_checked,
     save_collection,
     save_verdict,
     save_video_run,
@@ -118,6 +122,65 @@ def test_connect_idempotent(tmp_path: Path) -> None:
     conn2.close()
 
 
+_OLD_VIDEOS_DDL = """
+CREATE TABLE IF NOT EXISTS videos (
+  bvid            TEXT PRIMARY KEY,
+  aid             INTEGER,
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued','in_progress','partial',
+                                    'complete','blocked','failed')),
+  requested_at    TEXT NOT NULL,
+  requested_by    TEXT,
+  issue_number    INTEGER UNIQUE,
+  locator_type    TEXT,
+  locator_value   TEXT,
+  last_run_id     TEXT,
+  last_error_code TEXT,
+  updated_at      TEXT NOT NULL
+);
+"""
+
+
+def test_migrate_old_videos_table(tmp_path: Path) -> None:
+    """旧库（v1，无 source/last_checked_at/check_count）connect 后平滑升级。
+
+    新列补齐、旧数据保留、默认值正确，且之后可正常写入新列。
+    """
+    path = tmp_path / "legacy" / "old.sqlite3"
+    path.parent.mkdir(parents=True)  # sqlite3.connect 不会自动创建父目录
+    legacy = sqlite3.connect(path)
+    legacy.executescript(_OLD_VIDEOS_DDL)
+    legacy.execute(
+        "INSERT INTO videos (bvid, aid, status, requested_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("BV1old", 42, "complete", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"),
+    )
+    legacy.commit()
+    legacy.close()
+
+    conn = db.connect(path)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(videos)")}
+    assert {"source", "last_checked_at", "check_count"} <= columns
+
+    # 旧数据保留，新列取默认值
+    video = get_video(conn, "BV1old")
+    assert video is not None
+    assert video["aid"] == 42
+    assert video["status"] == "complete"
+    assert video["requested_at"] == "2026-01-01T00:00:00Z"
+    assert video["source"] is None
+    assert video["last_checked_at"] is None
+    assert video["check_count"] == 0
+
+    # 迁移后的表可正常写入新列，且重复 connect 幂等
+    upsert_video(conn, bvid="BV1old", source="cli")
+    assert get_video(conn, "BV1old")["source"] == "cli"
+    conn.close()
+    conn2 = db.connect(path)
+    assert get_video(conn2, "BV1old")["source"] == "cli"
+    conn2.close()
+
+
 # ---------------------------------------------------------------- videos
 
 
@@ -173,6 +236,133 @@ def test_list_videos_filter_and_limit(conn: sqlite3.Connection) -> None:
     assert [v["bvid"] for v in list_videos(conn, status="complete")] == ["BV1b", "BV1c"]
     assert len(list_videos(conn, limit=2)) == 2
     assert {v["bvid"] for v in list_videos(conn)} == {"BV1a", "BV1b", "BV1c"}
+
+
+def test_upsert_video_source_kept_on_none(conn: sqlite3.Connection) -> None:
+    """source 首次写入后，不带你源的重复注册不覆盖旧值。"""
+    upsert_video(conn, bvid="BV1abc", source="popular")
+    assert get_video(conn, "BV1abc")["source"] == "popular"
+    upsert_video(conn, bvid="BV1abc", aid=111)  # 不传 source → 保留
+    assert get_video(conn, "BV1abc")["source"] == "popular"
+    # 新视频不传 source → None
+    upsert_video(conn, bvid="BV1xyz")
+    assert get_video(conn, "BV1xyz")["source"] is None
+
+
+def test_list_videos_includes_new_columns(conn: sqlite3.Connection) -> None:
+    """list_videos / get_video 返回新增的 source / last_checked_at / check_count 列。"""
+    upsert_video(conn, bvid="BV1abc", source="cli")
+    videos = list_videos(conn)
+    assert set(videos[0]) >= {"source", "last_checked_at", "check_count"}
+    assert videos[0]["source"] == "cli"
+    assert videos[0]["check_count"] == 0
+    assert videos[0]["last_checked_at"] is None
+
+
+def test_mark_checked_increments(conn: sqlite3.Connection) -> None:
+    """每次 mark_checked：last_checked_at 刷新、check_count 递增。"""
+    upsert_video(conn, bvid="BV1abc")
+    mark_checked(conn, "BV1abc")
+    first = get_video(conn, "BV1abc")
+    assert first["check_count"] == 1
+    assert first["last_checked_at"] is not None
+    mark_checked(conn, "BV1abc")
+    second = get_video(conn, "BV1abc")
+    assert second["check_count"] == 2  # 连续两次计数为 2
+    assert second["last_checked_at"] >= first["last_checked_at"]
+    # 可指定 checked_at（补录场景）
+    mark_checked(conn, "BV1abc", checked_at="2026-01-01T00:00:00Z")
+    third = get_video(conn, "BV1abc")
+    assert third["check_count"] == 3
+    assert third["last_checked_at"] == "2026-01-01T00:00:00Z"
+
+
+def test_is_due(conn: sqlite3.Connection) -> None:
+    """到期判断：未检查/超间隔/损坏时间 → True；刚检查 → False。"""
+    upsert_video(conn, bvid="BV1abc")
+    assert is_due(conn, "BV1abc", min_interval_hours=2) is True  # 从未检查
+    mark_checked(conn, "BV1abc")
+    assert is_due(conn, "BV1abc", min_interval_hours=2) is False  # 刚检查
+
+    # 把 last_checked_at 拨到 3 小时前，间隔 2 小时 → 到期
+    three_hours_ago = (
+        datetime.strptime(db.utcnow(), "%Y-%m-%dT%H:%M:%SZ") - timedelta(hours=3)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        "UPDATE videos SET last_checked_at = ? WHERE bvid = ?", (three_hours_ago, "BV1abc")
+    )
+    conn.commit()
+    assert is_due(conn, "BV1abc", min_interval_hours=2) is True
+    assert is_due(conn, "BV1abc", min_interval_hours=4) is False  # 间隔 4 小时则还没到
+
+    # 损坏的时间字符串按「到期」处理：解析失败宁可多查一次也不漏检
+    conn.execute(
+        "UPDATE videos SET last_checked_at = 'not-a-time' WHERE bvid = ?", ("BV1abc",)
+    )
+    conn.commit()
+    assert is_due(conn, "BV1abc", min_interval_hours=2) is True
+
+    # 不存在的视频视为到期（走一次采集流程）
+    assert is_due(conn, "BV1missing", min_interval_hours=2) is True
+
+
+def test_list_due_videos_order_filter_limit(conn: sqlite3.Connection) -> None:
+    """到期列表：NULL 优先、checked_at 升序、状态过滤、limit 截断。"""
+    upsert_video(conn, bvid="BV1checked9", status="complete")  # 9 小时前检查 → 到期
+    upsert_video(conn, bvid="BV1checked7", status="partial")  # 7 小时前检查 → 到期
+    upsert_video(conn, bvid="BV1fresh", status="complete")  # 刚检查 → 未到期
+    upsert_video(conn, bvid="BV1never", status="queued")  # 从未检查 → 最优先
+    upsert_video(conn, bvid="BV1blocked", status="blocked")  # 默认状态集之外
+
+    now = datetime.strptime(db.utcnow(), "%Y-%m-%dT%H:%M:%SZ")
+    conn.executemany(
+        "UPDATE videos SET last_checked_at = ? WHERE bvid = ?",
+        [
+            ((now - timedelta(hours=9)).strftime("%Y-%m-%dT%H:%M:%SZ"), "BV1checked9"),
+            ((now - timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%SZ"), "BV1checked7"),
+        ],
+    )
+    mark_checked(conn, "BV1fresh")
+
+    due = list_due_videos(conn, min_interval_hours=6)
+    assert [v["bvid"] for v in due] == ["BV1never", "BV1checked9", "BV1checked7"]
+    # 返回完整 videos 行 dict
+    assert set(due[0]) >= {
+        "bvid", "status", "requested_at", "source", "last_checked_at", "check_count",
+    }
+
+    # limit 截断
+    assert [v["bvid"] for v in list_due_videos(conn, min_interval_hours=6, limit=2)] == [
+        "BV1never",
+        "BV1checked9",
+    ]
+
+    # status 过滤：BV1never 是 queued，被 complete 过滤掉
+    only_complete = list_due_videos(conn, min_interval_hours=6, statuses=("complete",))
+    assert [v["bvid"] for v in only_complete] == ["BV1checked9"]
+
+    # 损坏时间戳也视为到期，排进结果里
+    conn.execute(
+        "UPDATE videos SET last_checked_at = 'garbage' WHERE bvid = ?", ("BV1fresh",)
+    )
+    conn.commit()
+    due = list_due_videos(conn, min_interval_hours=6)
+    assert [v["bvid"] for v in due] == ["BV1never", "BV1checked9", "BV1checked7", "BV1fresh"]
+
+
+def test_save_collection_preserves_check_fields(conn: sqlite3.Connection) -> None:
+    """save_collection 更新视频状态，但不覆盖 source / last_checked_at / check_count。"""
+    upsert_video(conn, bvid="BV1abc", source="issue", status="queued")
+    mark_checked(conn, "BV1abc", checked_at="2026-01-01T00:00:00Z")
+    collection = _collection(
+        accounts={1: _account(1)}, comments=[_comment("c1", uid=1)], reached_end=False
+    )
+    save_collection(conn, run_id="run-1", collection=collection)
+    video = get_video(conn, "BV1abc")
+    assert video["status"] == "partial"  # 状态照常随采集推进
+    assert video["source"] == "issue"
+    assert video["check_count"] == 1
+    assert video["last_checked_at"] == "2026-01-01T00:00:00Z"
 
 
 # ---------------------------------------------------------------- save_collection
@@ -463,3 +653,47 @@ def test_run_lifecycle_and_video_run(conn: sqlite3.Connection) -> None:
     assert run["started_at"] is not None
     assert run["finished_at"] is not None
     assert json.loads(run["summary_json"]) == {"videos": 1, "blocked": 2}
+
+
+def test_latest_cursor(conn: sqlite3.Connection) -> None:
+    """latest_cursor：取最近一次非空游标；无记录/损坏 JSON → None。"""
+    upsert_video(conn, bvid="BV1abc")
+    assert latest_cursor(conn, "BV1abc") is None  # 无任何 video_runs 记录
+
+    start_run(conn, run_id="run-1", mode="anonymous", rule_version=RULE_VERSION)
+    save_video_run(
+        conn, run_id="run-1", bvid="BV1abc", status="partial",
+        sampling={}, cursor={"offset": "10"},
+    )
+    start_run(conn, run_id="run-2", mode="anonymous", rule_version=RULE_VERSION)
+    save_video_run(
+        conn, run_id="run-2", bvid="BV1abc", status="partial",
+        sampling={}, cursor={"offset": "20"},
+    )
+    assert latest_cursor(conn, "BV1abc") == {"offset": "20"}  # 最近一次
+
+    # 最新一次游标为 NULL：跳过它，回退到更早的非空游标
+    save_video_run(
+        conn, run_id="run-2", bvid="BV1abc", status="complete",
+        sampling={}, cursor=None,
+    )
+    assert latest_cursor(conn, "BV1abc") == {"offset": "10"}
+
+    # 损坏的 JSON → None
+    conn.execute(
+        "UPDATE video_runs SET cursor_json = '{broken' WHERE run_id = 'run-1' AND bvid = 'BV1abc'"
+    )
+    conn.commit()
+    assert latest_cursor(conn, "BV1abc") is None
+
+    # 游标 JSON 不是对象（如数组）→ None
+    start_run(conn, run_id="run-3", mode="anonymous", rule_version=RULE_VERSION)
+    save_video_run(
+        conn, run_id="run-3", bvid="BV1abc", status="partial",
+        sampling={}, cursor={"offset": "30"},
+    )
+    conn.execute(
+        "UPDATE video_runs SET cursor_json = '[1, 2]' WHERE run_id = 'run-3' AND bvid = 'BV1abc'"
+    )
+    conn.commit()
+    assert latest_cursor(conn, "BV1abc") is None

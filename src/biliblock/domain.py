@@ -57,12 +57,18 @@ class VideoCollection:
     auth_mode: str = "anonymous"
     requests: int = 0
     errors: list[str] = field(default_factory=list)
+    # 采集模式（reply/main 的 mode 参数），默认按时间排序
+    mode: int = 3
+    # 断点续跑游标：记录主评论/楼中楼的翻页进度，跨运行由调用方持久化
+    cursor: dict = field(default_factory=dict)
 
     def add_page(self, page: ReplyPage) -> None:
+        """把一页解析结果合并进当前采集（评论追加、账号按 uid 覆盖）。"""
         self.comments.extend(page.comments)
         self.accounts.update(page.accounts)
 
     def sampling(self) -> dict:
+        """返回采样元信息，写入 video_runs.sampling_json 供事后审计。"""
         return {
             "main_pages": self.main_pages,
             "main_comments": self.main_comments,
@@ -73,4 +79,5 @@ class VideoCollection:
             "auth_mode": self.auth_mode,
             "requests": self.requests,
             "errors": self.errors,
+            "mode": self.mode,
         }

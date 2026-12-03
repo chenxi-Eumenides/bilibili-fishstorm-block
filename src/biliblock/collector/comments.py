@@ -1,10 +1,14 @@
 """评论采集：主评论分页（reply/main）与楼中楼分页（reply/reply）。
 
 两个接口匿名即可翻页：不需要 Cookie，也不需要 WBI 签名。
+
+断点续跑：collect_video 支持传入/产出 cursor 游标，记录主评论与楼中楼的翻页进度，
+由调用方（如数据库 video_runs.cursor_json）跨运行持久化，实现「次日继续」。
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from collections.abc import Callable
@@ -20,6 +24,10 @@ _VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
 
 # 楼中楼每页条数（与官方默认一致）
 _REPLY_PS = 20
+
+
+class _CheckpointError(Exception):
+    """内部哨兵：包装 checkpoint 回调抛出的 BiliError，避免被采集错误处理吞掉。"""
 
 
 def _as_int(value: object) -> int | None:
@@ -41,6 +49,97 @@ def resolve_aid(client: JsonClient, bvid: str) -> int:
     if not isinstance(aid, int) or isinstance(aid, bool) or aid <= 0:
         raise BiliError(f"cannot resolve aid from view api for {bvid}")
     return aid
+
+
+# ---------- 断点续跑游标 ----------
+
+
+def _new_cursor() -> dict:
+    """新建空游标。"""
+    return {"main_done": False, "main_offset": "", "main_pages_total": 0, "roots": []}
+
+
+def _normalize_cursor(raw: dict | None) -> dict:
+    """校验并规范化游标；损坏（非 dict / 字段类型不对）时安全回退为新建游标。
+
+    合法游标结构：
+        {"main_done": bool, "main_offset": str, "main_pages_total": int >= 0,
+         "roots": [{"rpid": str, "next_pn": int >= 1, "count": int|None,
+                    "pages_done": int >= 0}, ...]}
+    """
+    if not isinstance(raw, dict):
+        return _new_cursor()
+    main_done = raw.get("main_done")
+    main_offset = raw.get("main_offset")
+    pages_total = raw.get("main_pages_total")
+    roots_raw = raw.get("roots")
+    if not isinstance(main_done, bool) or not isinstance(main_offset, str):
+        return _new_cursor()
+    if not isinstance(pages_total, int) or isinstance(pages_total, bool) or pages_total < 0:
+        return _new_cursor()
+    if not isinstance(roots_raw, list):
+        return _new_cursor()
+    roots: list[dict] = []
+    for item in roots_raw:
+        if not isinstance(item, dict):
+            return _new_cursor()
+        rpid = item.get("rpid")
+        next_pn = item.get("next_pn")
+        pages_done = item.get("pages_done")
+        count = item.get("count")
+        if not isinstance(rpid, str) or not rpid:
+            return _new_cursor()
+        if not isinstance(next_pn, int) or isinstance(next_pn, bool) or next_pn < 1:
+            return _new_cursor()
+        if not isinstance(pages_done, int) or isinstance(pages_done, bool) or pages_done < 0:
+            return _new_cursor()
+        if count is not None and (
+            not isinstance(count, int) or isinstance(count, bool) or count < 0
+        ):
+            return _new_cursor()
+        roots.append(
+            {"rpid": rpid, "next_pn": next_pn, "count": count, "pages_done": pages_done}
+        )
+    # 约定：main_done=True 时 main_offset 置空（主评论无需再翻页）
+    return {
+        "main_done": main_done,
+        "main_offset": "" if main_done else main_offset,
+        "main_pages_total": pages_total,
+        "roots": roots,
+    }
+
+
+def _merge_roots(roots: list[dict]) -> list[dict]:
+    """按 rpid 去重合并根评论（历史游标可能出现重复）。
+
+    同一 rpid 取较大的 next_pn / pages_done / count，即保留进度最靠前的记录。
+    """
+    merged: dict[str, dict] = {}
+    for root in roots:
+        existing = merged.get(root["rpid"])
+        if existing is None:
+            merged[root["rpid"]] = dict(root)
+            continue
+        existing["next_pn"] = max(existing["next_pn"], root["next_pn"])
+        existing["pages_done"] = max(existing["pages_done"], root["pages_done"])
+        if root["count"] is not None:
+            existing["count"] = max(existing["count"] or 0, root["count"])
+    return list(merged.values())
+
+
+def _root_finished(root: dict, max_reply_pages: int) -> bool:
+    """判断一条根评论的楼中楼是否已翻完。
+
+    完成条件：累计页数达到 max_reply_pages 上限，或已取满 count 条
+    （pages_done * _REPLY_PS >= count）。空页完成需请求后才能判断，不在此列。
+    """
+    if root["pages_done"] >= max_reply_pages:
+        return True
+    count = root["count"]
+    return count is not None and root["pages_done"] * _REPLY_PS >= count
+
+
+# ---------- 页面解析 ----------
 
 
 def _parse_reply(
@@ -161,27 +260,59 @@ def collect_video(
     sleep: float = 1.5,
     include_replies: bool = True,
     mode: int = 3,
+    cursor: dict | None = None,
+    checkpoint: Callable[[dict], None] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> VideoCollection:
-    """采集一个视频的主评论与楼中楼。
+    """采集一个视频的主评论与楼中楼，支持断点续跑。
 
-    行为约定：
+    游标语义（跨运行由调用方持久化）：
+    - main_offset：下一页主评论要用的 offset；主评论未完成（main_done=False）时有效；
+    - main_pages_total：主评论已抓页数，跨运行累计；
+    - roots：尚未翻完的楼中楼根评论，每翻完一页 next_pn += 1、pages_done += 1；
+      翻完（空页 / pages_done >= max_reply_pages / 取满 count 条）后从列表移除；
+      main_done=True 时 main_offset 置 ""。
+
+    参数约定：
+    - cursor=None 新建空游标；传入游标则从中继续，不重抓已完成的主评论页；
+      损坏游标（非 dict / 字段类型不对）安全回退为新建游标；
+    - 每完成一页（主评论或楼中楼）调用 checkpoint(deepcopy(cursor)) 供调用方落库；
+      checkpoint 抛出的异常向上传播（不被当作采集错误吞掉）；
+    - max_main_pages 是本次调用新增主评论页数上限，达到时 stop_reason="page_limit"，
+      游标保留，可下次继续；
+    - max_reply_pages 是每个根评论累计（跨运行）的楼中楼页数上限；
+    - 主评论完成（main_done）且 roots 为空（或 include_replies=False）时 reached_end=True；
+      若游标已全部完成，直接返回空 collection，不发任何请求。
+
+    停止与错误：
     - 命中风控（-352/-412/-799）：立即停止整个采集（含楼中楼），
-      stop_reason=f"risk_control:{code}"，返回已采集部分；
-    - 其他 BiliError：记录到 errors 后停止当前视频，stop_reason="error"，
-      保留已采集部分（不吞掉 KeyboardInterrupt）；
-    - BV 解析失败：resolve_aid 抛出的 BiliError 直接向上传播，由调用方处理；
-    - 主评论按 is_end / 无 next_offset / 空页 / max_main_pages 停止；
-    - 楼中楼按空页 / 取满 page.count / max_reply_pages（每条主评论各自计）停止；
-    - 页间 time.sleep(sleep)，页数与条数累计进 VideoCollection。
+      stop_reason=f"risk_control:{code}"，游标保留已翻页进度；
+    - 其他 BiliError：记录到 errors 后停止，stop_reason="error"，游标同样保留
+      （不吞掉 KeyboardInterrupt）；
+    - BV 解析失败：resolve_aid 抛出的 BiliError 直接向上传播，游标保持原样。
+
+    注意：续跑时返回的 collection.comments 只含本次新抓到的评论；
+    已完成页的评论由数据库已有数据兜底，不重复抓取。
     """
-    collection = VideoCollection(bvid=bvid, aid=aid or 0)
+    cur = _normalize_cursor(cursor)
+    cur["roots"] = _merge_roots(cur["roots"])
+    collection = VideoCollection(bvid=bvid, aid=aid or 0, mode=mode, cursor=cur)
 
     def notify(label: str) -> None:
         if progress is not None:
             progress(label)
 
-    # ---- 解析 aid：风控在此阶段命中按风控处理，其余解析错误直接抛出 ----
+    def save() -> None:
+        """每完成一页后保存检查点；传入深拷贝，避免调用方持有可变引用。"""
+        if checkpoint is None:
+            return
+        try:
+            checkpoint(copy.deepcopy(cur))
+        except BiliError as exc:
+            # 防止回调抛出的 BiliError 被下面的采集错误处理误吞：换身份重新抛出
+            raise _CheckpointError(str(exc)) from exc
+
+    # ---- 解析 aid：风控在此阶段命中按风控处理（游标保持原样），其余解析错误直接抛出 ----
     if aid is None:
         try:
             aid = resolve_aid(client, bvid)
@@ -191,49 +322,101 @@ def collect_video(
             return collection
         collection.aid = aid
 
-    # 待翻楼中楼的根评论 (rpid, reply_count)
-    roots: list[tuple[str, int]] = []
+    # ---- 游标已全部完成：不发任何请求，直接返回空 collection ----
+    if cur["main_done"] and (not include_replies or not cur["roots"]):
+        collection.reached_end = True
+        return collection
+
     try:
-        # ---- 主评论分页 ----
-        offset = ""
-        while True:
-            if collection.main_pages >= max_main_pages:
+        # ---- 主评论分页（续跑时从 main_offset 继续，不重抓已完成页）----
+        pages_this_run = 0
+        while not cur["main_done"]:
+            if pages_this_run >= max_main_pages:
                 collection.stop_reason = "page_limit"
                 break
-            page = fetch_main_page(client, aid=aid, bvid=bvid, offset=offset, mode=mode)
+            page = fetch_main_page(
+                client, aid=aid, bvid=bvid, offset=cur["main_offset"], mode=mode
+            )
             collection.add_page(page)
             collection.main_pages += 1
             collection.main_comments += len(page.comments)
-            collection.reached_end = page.is_end
+            cur["main_pages_total"] += 1
+            pages_this_run += 1
+            if include_replies:
+                # 登记本页新增的、带楼中楼的根评论（跳过游标中已存在的 rpid）
+                known = {r["rpid"] for r in cur["roots"]}
+                for c in page.comments:
+                    if (
+                        c.is_root
+                        and (c.reply_count or 0) > 0
+                        and c.comment_id not in known
+                    ):
+                        cur["roots"].append(
+                            {
+                                "rpid": c.comment_id,
+                                "next_pn": 1,
+                                "count": c.reply_count,
+                                "pages_done": 0,
+                            }
+                        )
+                        known.add(c.comment_id)
+            # 游标推进：is_end 或无下一偏移即主评论彻底完成；
+            # 空页但存在下一偏移时只推进偏移并停止本轮，续跑从下一偏移继续
+            if page.is_end or page.next_offset is None:
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+            else:
+                cur["main_offset"] = page.next_offset
+            main_stop = cur["main_done"] or not page.comments
+            save()
             notify(f"main p{collection.main_pages}: {len(page.comments)}")
-            roots.extend(
-                (c.comment_id, c.reply_count or 0)
-                for c in page.comments
-                if c.is_root and (c.reply_count or 0) > 0
-            )
-            # 结束条件：is_end / 无 next_offset / 空页
-            if page.is_end or page.next_offset is None or not page.comments:
+            if main_stop:
                 break
-            offset = page.next_offset
             if sleep > 0:
                 time.sleep(sleep)
 
+        collection.reached_end = cur["main_done"] and (
+            not include_replies or not cur["roots"]
+        )
+
         # ---- 楼中楼分页（风控/错误中断主评论时不执行到这里）----
         if include_replies:
-            for root_rpid, _reply_count in roots:
-                for pn in range(1, max_reply_pages + 1):
-                    page = fetch_reply_page(client, aid=aid, bvid=bvid, root_rpid=root_rpid, pn=pn)
+            while cur["roots"]:
+                root = cur["roots"][0]
+                if _root_finished(root, max_reply_pages):
+                    # 历史游标里已翻完但未移除的根评论：跳过，不重复请求
+                    cur["roots"].pop(0)
+                    continue
+                root_rpid = root["rpid"]
+                pn = root["next_pn"]
+                while True:
+                    page = fetch_reply_page(
+                        client, aid=aid, bvid=bvid, root_rpid=root_rpid, pn=pn
+                    )
                     collection.add_page(page)
                     collection.reply_pages += 1
                     collection.reply_comments += len(page.comments)
+                    root["pages_done"] += 1
+                    root["next_pn"] = pn + 1
+                    if page.all_count is not None:
+                        root["count"] = page.all_count
+                    # 空页，或累计页数/总条数已达上限，即完成当前楼中楼
+                    finished = not page.comments or _root_finished(
+                        root, max_reply_pages
+                    )
+                    if finished:
+                        cur["roots"].pop(0)
+                    save()
                     notify(f"reply {root_rpid} p{pn}: {len(page.comments)}")
-                    # 空页，或已取满 page.count 条，即停止当前楼中楼
-                    if not page.comments or (
-                        page.all_count is not None and pn * _REPLY_PS >= page.all_count
-                    ):
+                    if finished:
                         break
+                    pn += 1
                     if sleep > 0:
                         time.sleep(sleep)
+                if cur["main_done"] and not cur["roots"]:
+                    collection.reached_end = True
+    except _CheckpointError:
+        raise
     except BiliRiskControl as exc:
         collection.errors.append(f"risk control: code={exc.code}, message={exc.message}")
         collection.stop_reason = f"risk_control:{exc.code}"

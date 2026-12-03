@@ -2,11 +2,10 @@
 
 CLI 只负责解析参数；所有流程逻辑在这里，便于测试和复用。
 """
-
 from __future__ import annotations
 
-import json
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import exporters as _exporters  # noqa: F401  触发导出器注册
@@ -19,22 +18,65 @@ def _status_of(collection: VideoCollection) -> str:
     return "complete" if collection.reached_end else "partial"
 
 
+def register_discovered(conn, videos: Iterable, *, source: str = "popular") -> dict:
+    """把发现到的视频批量入队（按 bvid 幂等，不覆盖已有状态）。"""
+    total = new = 0
+    for video in videos:
+        bvid = video.bvid
+        total += 1
+        if repo.get_video(conn, bvid) is None:
+            new += 1
+        repo.upsert_video(conn, bvid=bvid, source=source, status="queued")
+    return {"source": source, "total": total, "new": new, "existing": total - new}
+
+
 def collect_videos(
     conn,
     *,
     run_id: str,
     collector: Collector,
     bvids: list[str],
+    min_interval_hours: float = 0.0,
     progress=None,
 ) -> list[dict]:
-    """逐个采集并落库；单个视频失败不阻断其他视频。"""
+    """逐个采集并落库；单视频失败不阻断其他视频。
+
+    断点续跑：partial 状态的视频会读取最近一次游标，从上次页继续；
+    每翻完一页 checkpoint 一次，进程中断最多丢一页进度。
+    新鲜度：min_interval_hours > 0 时，窗口内已检查过的视频直接跳过。
+    """
     results = []
     for bvid in bvids:
         repo.upsert_video(conn, bvid=bvid, requested_by="service")
+        if min_interval_hours > 0 and not repo.is_due(
+            conn, bvid, min_interval_hours=min_interval_hours
+        ):
+            results.append({"bvid": bvid, "status": "skipped", "reason": "fresh"})
+            continue
+
+        video = repo.get_video(conn, bvid) or {}
+        # 未完成的视频（queued/partial/failed/in_progress）都可能有游标；
+        # 进程被强杀时视频状态仍是 queued，因此不能只看 partial。
+        cursor = None
+        if video.get("status") != "complete":
+            cursor = repo.latest_cursor(conn, bvid)
+
+        def checkpoint(current: dict, _bvid: str = bvid) -> None:
+            """每页完成后把游标落库，进程中断最多丢一页进度。"""
+            repo.save_video_run(
+                conn,
+                run_id=run_id,
+                bvid=_bvid,
+                status="in_progress",
+                sampling={},
+                cursor=current,
+            )
+
         started = time.monotonic()
         try:
-            collection = collector.collect(bvid)
+            collection = collector.collect(bvid, cursor=cursor, checkpoint=checkpoint)
         except Exception as exc:  # 采集失败只记录，不中断批次
+            repo.mark_checked(conn, bvid)
             repo.update_video_status(
                 conn, bvid, "failed", run_id=run_id, error_code=type(exc).__name__
             )
@@ -44,10 +86,15 @@ def collect_videos(
                 bvid=bvid,
                 status="failed",
                 sampling={"error": str(exc)[:300]},
+                cursor=cursor,
                 error_code=type(exc).__name__,
             )
             results.append(
-                {"bvid": bvid, "status": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+                {
+                    "bvid": bvid,
+                    "status": "failed",
+                    "error": f"{type(exc).__name__}: {exc}"[:300],
+                }
             )
             continue
 
@@ -55,10 +102,19 @@ def collect_videos(
         status = _status_of(collection)
         sampling = collection.sampling()
         sampling["duration_seconds"] = round(time.monotonic() - started, 1)
+        sampling["resumed"] = cursor is not None
+        repo.mark_checked(conn, bvid)
         repo.update_video_status(
             conn, bvid, status, run_id=run_id, error_code=collection.stop_reason or None
         )
-        repo.save_video_run(conn, run_id=run_id, bvid=bvid, status=status, sampling=sampling)
+        repo.save_video_run(
+            conn,
+            run_id=run_id,
+            bvid=bvid,
+            status=status,
+            sampling=sampling,
+            cursor=collection.cursor,
+        )
         result = {"bvid": bvid, "status": status, **stats, "sampling": sampling}
         results.append(result)
         if progress:
@@ -123,7 +179,3 @@ def export_all(
         "by_verdict": by_verdict,
         "files": files,
     }
-
-
-def dump_summary(summary: dict) -> str:
-    return json.dumps(summary, ensure_ascii=False)

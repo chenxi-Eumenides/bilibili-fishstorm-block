@@ -1,7 +1,7 @@
-"""SQLite 连接层：打开连接、应用 schema、统一时间格式。
+"""SQLite 连接层：打开连接、应用 schema、迁移旧表、统一时间格式。
 
-所有建表 DDL 都在 schema.sql 中；本模块只负责加载与连接参数，
-不包含任何业务表操作（见 repository.py）。
+所有建表 DDL 都在 schema.sql 中；本模块负责加载、连接参数与
+videos 表的增量列迁移，不包含任何业务表操作（见 repository.py）。
 """
 
 from __future__ import annotations
@@ -17,10 +17,36 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 # （字符串排序即时间排序，便于 expires_at 之类的直接字符串比较）
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
+# videos 表的增量迁移：旧库缺失的列 → 对应 ALTER 语句。
+# 顺序必须与 schema.sql 中列的定义顺序一致，保证新旧库列序相同。
+# 注意：这些 ALTER 要在执行 schema.sql **之前**跑——
+# schema.sql 里 videos_last_checked_idx 索引引用了 last_checked_at，
+# 旧库缺列时直接建索引会报 no such column。
+_VIDEOS_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("source", "ALTER TABLE videos ADD COLUMN source TEXT"),
+    ("last_checked_at", "ALTER TABLE videos ADD COLUMN last_checked_at TEXT"),
+    ("check_count", "ALTER TABLE videos ADD COLUMN check_count INTEGER NOT NULL DEFAULT 0"),
+)
+
 
 def utcnow() -> str:
     """当前 UTC 时间，格式统一为 ``2026-01-02T03:04:05Z``。"""
     return datetime.now(UTC).strftime(TIME_FORMAT)
+
+
+def _migrate_videos(conn: sqlite3.Connection) -> None:
+    """给旧库的 videos 表补齐新增列（幂等：已有列跳过）。
+
+    ``CREATE TABLE IF NOT EXISTS`` 不会修改已存在的旧表，
+    因此新库在 schema.sql 里直接建全，旧库在这里逐列 ALTER TABLE 补齐。
+    表尚不存在（全新库）时什么都不做，交给 schema.sql 建表。
+    """
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(videos)")}
+    if not existing:
+        return
+    for column, ddl in _VIDEOS_MIGRATIONS:
+        if column not in existing:
+            conn.execute(ddl)
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
@@ -30,13 +56,14 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     - ``check_same_thread=False`` 允许跨线程复用同一连接；
     - 查询结果以 ``sqlite3.Row`` 返回（支持按列名取值）；
     - 每个连接单独开启 ``PRAGMA foreign_keys=ON``（该 PRAGMA 不随库文件持久化）；
-    - 建表语句全部是 ``CREATE TABLE IF NOT EXISTS``，二次 connect 幂等。
+    - 先迁移 videos 表缺失列、再应用 schema.sql，新旧库都能平滑升级且幂等。
     """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    _migrate_videos(conn)
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     conn.commit()
     return conn

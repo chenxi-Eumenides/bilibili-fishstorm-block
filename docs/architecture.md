@@ -137,6 +137,9 @@ CREATE TABLE videos (
   locator_value   TEXT,
   last_run_id     TEXT,
   last_error_code TEXT,
+  source          TEXT,                -- cli / popular / issue
+  last_checked_at TEXT,                -- 最近一次采集尝试
+  check_count     INTEGER NOT NULL DEFAULT 0,
   updated_at      TEXT NOT NULL
 );
 
@@ -242,11 +245,24 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 
 ### 请求策略
 
-- 单 worker 顺序请求，全局最小间隔 1.5~2s（`--sleep` 可调大不可调小）。
+- 单 worker 顺序请求，全局最小间隔 1.5s（`config/risk.yaml`，命令行不能调小）。
 - 每个视频设页数上限（默认主评论 40 页、楼中楼 40 页），每次运行设总请求预算。
-- 普通超时/5xx 做有限退避；`-352` / `-412` / `-799` **立即停止**当前批次并记录，不做同次重试。
-- 每个视频独立状态，失败留待下次从 `cursor_json` 续跑。
+- 普通网络错误按 `risk.yaml` 的 `retry` 有限退避；`-352` / `-412` / `-799` **立即停止**当前批次并记录，不做同次重试。
+- 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。
+- 新鲜度窗口：`videos.last_checked_at` + `--min-interval-hours`，窗口内跳过，避免重复抓取。
 - 日志只输出 bvid、页数、条数、耗时、错误码，禁止输出 Cookie、原始响应、评论文本。
+
+### 发现与队列
+
+`discover --source popular` 只登记、不采集：
+
+1. `fetch_popular` 取热门第 1 页（50 条，`ps` 上限 50，`no_more` 停止）；
+2. `videos` 表按 bvid 幂等 upsert，`source='popular'`；
+3. `run --queued` 按 `last_checked_at` 取到期视频（NULL 优先，最久未查优先）；
+4. `--min-interval-hours` 默认 12（`--queued`），窗口内直接跳过；
+5. `partial` 视频读取 `video_runs.cursor_json` 续跑。
+
+热门列表总量动态（实测 400–1000 条），默认只取 1 页避免一次入队过多。
 
 ### 匿名完整性
 
@@ -337,13 +353,17 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 
 验收：重复跑同一 BV 不产生重复账号；导出文件可直接导入 PiliPlus；风控时明确报错退出。
 
-### 阶段 B：完整采集与多格式
+### 阶段 B：完整采集与多格式（大部分完成）
 
-- [ ] Cookie 模式与楼中楼完整翻页
+- [x] 楼中楼完整翻页（匿名实测可翻到末页）
+- [ ] Cookie 模式实机验证
 - [ ] WBI 签名 + 动态补全（可选）
-- [ ] CSV / canonical JSON 导出
-- [ ] 断点续跑、请求预算、采样报告
-- [ ] 录制响应的离线回归测试
+- [x] CSV / canonical JSON 导出
+- [x] 断点续跑、请求预算、采样报告
+- [x] 普通网络错误重试（`config/risk.yaml`）
+- [x] 热门列表发现（默认 1 页 50 条）
+- [x] 检查时间与新鲜度窗口
+- [x] 录制响应的离线回归测试
 
 ### 阶段 C：公开与自动化
 

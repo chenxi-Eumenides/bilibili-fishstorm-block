@@ -1,5 +1,7 @@
--- biliblock SQLite schema v1
+-- biliblock SQLite schema v2
 -- 幂等：所有写入使用 INSERT ... ON CONFLICT DO UPDATE / DO NOTHING。
+-- v2 起 videos 表新增 source / last_checked_at / check_count 三列，
+-- 旧库升级由 db.connect() 里的 ALTER TABLE 迁移处理（见 db.py）。
 
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -16,8 +18,14 @@ CREATE TABLE IF NOT EXISTS videos (
   locator_value   TEXT,
   last_run_id     TEXT,
   last_error_code TEXT,
+  source          TEXT,                 -- 登记来源：cli / popular / issue
+  last_checked_at TEXT,                 -- 最近一次采集尝试时间（成功或失败都更新）
+  check_count     INTEGER NOT NULL DEFAULT 0,
   updated_at      TEXT NOT NULL
 );
+
+-- 到期检查查询（list_due_videos）走该索引
+CREATE INDEX IF NOT EXISTS videos_last_checked_idx ON videos(last_checked_at);
 
 CREATE TABLE IF NOT EXISTS accounts (
   uid              INTEGER PRIMARY KEY CHECK (uid > 0),

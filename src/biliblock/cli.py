@@ -6,17 +6,18 @@ import argparse
 import json
 import os
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import repository as repo
+from .collector import BiliClient, fetch_popular
 from .collector.bilibili import BilibiliCollector  # noqa: F401  触发采集器注册
 from .db import connect
 from .registry import collector_names, exporter_names, get_collector, scorer_names
-from .risk import load_risk_policy
+from .risk import GuardedClient, load_risk_policy
 from .rules import load_rules
 from .scorers import RuleScorer  # noqa: F401  触发评分器注册
-from .service import collect_videos, export_all, score_accounts
+from .service import collect_videos, export_all, register_discovered, score_accounts
 
 DEFAULT_DB = "data/biliblock.sqlite3"
 DEFAULT_RULES = "config/rules.yaml"
@@ -24,6 +25,7 @@ DEFAULT_RISK = "config/risk.yaml"
 
 
 def _run_id() -> str:
+    """生成一次运行批次的 ID（UTC 时间戳 + 进程号，便于日志定位）。"""
     return f"run_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
 
 
@@ -34,6 +36,7 @@ def _load_cookie(path: str | None) -> str:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
 
     def find(obj):
+        """递归查找第一个含 SESSDATA/bili_jct 的 cookies 字典。"""
         if isinstance(obj, dict):
             cookies = obj.get("cookies")
             if isinstance(cookies, dict) and any(k in cookies for k in ("SESSDATA", "bili_jct")):
@@ -56,10 +59,12 @@ def _load_cookie(path: str | None) -> str:
 
 
 def _open(args):
+    """打开数据库并加载规则，返回 (conn, ruleset)。"""
     return connect(args.db), load_rules(args.rules)
 
 
 def _make_collector(args):
+    """按 CLI 参数构造采集器，返回 (collector, cookie)。"""
     cookie = _load_cookie(args.cookie_file)
     policy = load_risk_policy(args.risk)
     return get_collector(
@@ -75,6 +80,7 @@ def _make_collector(args):
 
 
 def cmd_init(args) -> int:
+    """建库并打印表结构与已注册的采集器/评分器/导出器。"""
     conn, ruleset = _open(args)
     rows = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
@@ -96,29 +102,86 @@ def cmd_init(args) -> int:
     return 0
 
 
+def _resolve_bvids(args, conn) -> tuple[list[str], float]:
+    """决定本次要处理的 BV 列表与新鲜度窗口。
+
+    - --queued：取到期队列，默认窗口 12 小时；
+    - 显式 --bvid：默认不做新鲜度跳过（用户明确要求检查）。
+    """
+    if args.queued:
+        interval = 12.0 if args.min_interval_hours is None else args.min_interval_hours
+        rows = repo.list_due_videos(conn, min_interval_hours=interval, limit=args.limit)
+        return [row["bvid"] for row in rows], interval
+    if not args.bvid:
+        raise SystemExit("需要 --bvid 或 --queued")
+    interval = 0.0 if args.min_interval_hours is None else args.min_interval_hours
+    return list(dict.fromkeys(args.bvid)), interval
+
+
 def _run_collect(args, conn, ruleset) -> tuple[int, dict]:
+    """执行采集流程，返回 (退出码, 运行摘要)。"""
+    bvids, interval = _resolve_bvids(args, conn)
+    if not bvids:
+        return 0, {"run_id": None, "videos": [], "note": "没有到期视频"}
     collector, cookie = _make_collector(args)
     run_id = _run_id()
     repo.start_run(
         conn, run_id=run_id, mode="cookie" if cookie else "anonymous", rule_version=ruleset.version
     )
     try:
-        results = collect_videos(conn, run_id=run_id, collector=collector, bvids=args.bvid)
+        results = collect_videos(
+            conn,
+            run_id=run_id,
+            collector=collector,
+            bvids=bvids,
+            min_interval_hours=interval,
+        )
     finally:
         collector.close()
     failed = [r for r in results if r["status"] == "failed"]
+    checked = [r for r in results if r["status"] not in ("failed", "skipped")]
     status = "ok" if not failed else ("failed" if len(failed) == len(results) else "partial")
     summary = {
         "run_id": run_id,
         "mode": "cookie" if cookie else "anonymous",
         "requests": getattr(collector, "requests_used", 0),
+        "min_interval_hours": interval,
+        "checked": len(checked),
+        "skipped": len(results) - len(checked) - len(failed),
+        "failed": len(failed),
         "videos": results,
     }
     repo.finish_run(conn, run_id, status=status, summary=summary)
     return (0 if not failed else 1), summary
 
 
+def cmd_discover(args) -> int:
+    """发现热门视频并入队（只登记，不采集）。"""
+    conn, _ruleset = _open(args)
+    if args.source != "popular":
+        conn.close()
+        raise SystemExit(f"未知发现源: {args.source}（当前支持 popular）")
+    policy = load_risk_policy(args.risk)
+
+    def progress(text: str) -> None:
+        print(f"  {text}", file=sys.stderr)
+
+    with GuardedClient(BiliClient(), policy) as client:
+        videos = fetch_popular(
+            client,
+            max_pages=args.max_pages,
+            ps=args.ps,
+            sleep=0.0,
+            progress=progress,
+        )
+    result = register_discovered(conn, videos, source=args.source)
+    print(json.dumps(result, ensure_ascii=False))
+    conn.close()
+    return 0
+
+
 def cmd_collect(args) -> int:
+    """采集指定 BV 或到期队列。"""
     conn, ruleset = _open(args)
     code, summary = _run_collect(args, conn, ruleset)
     print(json.dumps(summary, ensure_ascii=False))
@@ -127,12 +190,14 @@ def cmd_collect(args) -> int:
 
 
 def _run_score(args, conn, ruleset) -> dict:
+    """执行评分流程并返回统计。"""
     if args.scorer != "rules":
         raise SystemExit(f"当前只内置 rules 评分器，指定为 {args.scorer!r}")
     return score_accounts(conn, scorer=RuleScorer(ruleset))
 
 
 def cmd_score(args) -> int:
+    """对库中全部账号重新评分。"""
     conn, ruleset = _open(args)
     print(json.dumps(_run_score(args, conn, ruleset), ensure_ascii=False))
     conn.close()
@@ -140,6 +205,7 @@ def cmd_score(args) -> int:
 
 
 def cmd_export(args) -> int:
+    """从数据库导出名单文件。"""
     conn, ruleset = _open(args)
     formats = [x.strip() for x in args.formats.split(",") if x.strip()]
     result = export_all(
@@ -155,6 +221,7 @@ def cmd_export(args) -> int:
 
 
 def cmd_run(args) -> int:
+    """采集 + 评分 + 导出。"""
     conn, ruleset = _open(args)
     code, summary = _run_collect(args, conn, ruleset)
     summary["score"] = _run_score(args, conn, ruleset)
@@ -172,18 +239,30 @@ def cmd_run(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """打印库状态：视频状态、到期数量、判定、账号、评论计数。"""
     conn, ruleset = _open(args)
     videos = conn.execute("SELECT status, COUNT(*) n FROM videos GROUP BY status").fetchall()
     verdicts = conn.execute(
         "SELECT verdict, COUNT(*) n FROM verdicts WHERE rule_version=? GROUP BY verdict",
         (ruleset.version,),
     ).fetchall()
+    cutoff = (datetime.now(UTC) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    never_checked = conn.execute(
+        "SELECT COUNT(*) n FROM videos WHERE last_checked_at IS NULL"
+    ).fetchone()["n"]
+    due_12h = conn.execute(
+        "SELECT COUNT(*) n FROM videos "
+        "WHERE last_checked_at IS NULL OR last_checked_at < ?",
+        (cutoff,),
+    ).fetchone()["n"]
     print(
         json.dumps(
             {
                 "db": args.db,
                 "rule_version": ruleset.version,
                 "videos": {r["status"]: r["n"] for r in videos},
+                "never_checked": never_checked,
+                "due_12h": due_12h,
                 "verdicts": {r["verdict"]: r["n"] for r in verdicts},
                 "accounts": conn.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"],
                 "comments": conn.execute("SELECT COUNT(*) n FROM comments").fetchone()["n"],
@@ -196,6 +275,7 @@ def cmd_status(args) -> int:
 
 
 def cmd_override(args) -> int:
+    """写入人工覆盖（block/allow），要求账号已在库中。"""
     conn, _ruleset = _open(args)
     exists = conn.execute("SELECT 1 FROM accounts WHERE uid = ?", (args.uid,)).fetchone()
     if not exists:
@@ -217,7 +297,16 @@ def cmd_override(args) -> int:
 
 
 def _add_collect_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--bvid", action="append", required=True, help="可重复指定")
+    """给 collect/run 子命令挂上采集相关参数。"""
+    p.add_argument("--bvid", action="append", help="显式指定 BV，可重复")
+    p.add_argument("--queued", action="store_true", help="处理数据库里到期的视频队列")
+    p.add_argument("--limit", type=int, default=None, help="--queued 时最多处理多少个")
+    p.add_argument(
+        "--min-interval-hours",
+        type=float,
+        default=None,
+        help="新鲜度窗口；--queued 默认 12 小时，显式 --bvid 默认 0",
+    )
     p.add_argument("--collector", default="bilibili", help="采集器名称")
     p.add_argument("--max-main-pages", type=int, default=None, help="默认取 risk.yaml")
     p.add_argument("--max-reply-pages", type=int, default=None, help="默认取 risk.yaml")
@@ -227,6 +316,7 @@ def _add_collect_args(p: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """构造命令行参数解析器。"""
     ap = argparse.ArgumentParser(prog="biliblock", description="B 站评论区账号筛查与屏蔽名单生成")
     ap.add_argument("--db", default=DEFAULT_DB)
     ap.add_argument("--rules", default=DEFAULT_RULES)
@@ -239,6 +329,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("collect", help="采集评论并入库")
     _add_collect_args(p)
     p.set_defaults(func=cmd_collect)
+
+    p = sub.add_parser("discover", help="发现热门视频并入队（只登记，不采集）")
+    p.add_argument("--source", default="popular", help="发现源，当前支持 popular")
+    p.add_argument("--max-pages", type=int, default=1, help="最多翻几页（默认 1 页 = 50 条）")
+    p.add_argument("--ps", type=int, default=50, help="每页条数，上限 50")
+    p.set_defaults(func=cmd_discover)
 
     p = sub.add_parser("score", help="对库中账号计分")
     p.add_argument("--scorer", default="rules", help="评分器名称")
@@ -275,6 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI 入口：解析参数并分派到子命令。"""
     ap = build_parser()
     args = ap.parse_args(argv)
     return args.func(args)

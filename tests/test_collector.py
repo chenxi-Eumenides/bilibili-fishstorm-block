@@ -307,6 +307,16 @@ def test_collect_video_full_flow() -> None:
         "reply 300000005 p1: 0",
     ]
 
+    # 完成后游标：主评论完成、楼中楼根评论全部移除
+    assert result.cursor == {
+        "main_done": True,
+        "main_offset": "",
+        "main_pages_total": 2,
+        "roots": [],
+    }
+    assert result.mode == 3
+    assert result.sampling()["mode"] == 3
+
 
 # ---------- collect_video：停止条件 ----------
 
@@ -458,9 +468,14 @@ def test_collect_video_error_during_replies_keeps_partial() -> None:
 
     result = collect_video(client, BVID, aid=AID, sleep=0)
 
-    assert result.reached_end is True  # 主评论已到 is_end
+    assert result.reached_end is False  # 楼中楼未翻完：游标保留，待续跑
     assert result.main_pages == 1
     assert result.reply_pages == 1
     assert result.reply_comments == 20
     assert result.stop_reason == "error"
     assert len(result.errors) == 1
+    # 游标保留楼中楼进度：根评论 300000005 已翻 1 页，下次从 pn=2 继续
+    assert result.cursor["main_done"] is True
+    assert result.cursor["roots"] == [
+        {"rpid": "300000005", "next_pn": 2, "count": 40, "pages_done": 1}
+    ]

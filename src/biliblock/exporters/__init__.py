@@ -22,11 +22,13 @@ def export_piliplus(rows, **_kwargs) -> bytes:
 
 @register_exporter("csv", "uids.csv")
 def export_csv(rows, **_kwargs) -> bytes:
+    """CSV：便于人工审阅与其他工具消费。"""
     return _format_csv(rows)
 
 
 @register_exporter("canonical", "canonical.json")
 def export_canonical(rows, *, generated_at: str, rule_version: str, **_kwargs) -> bytes:
+    """canonical JSON：带 schema 版本与规则版本，供扩展格式使用。"""
     return _format_canonical(rows, generated_at=generated_at, rule_version=rule_version)
 
 

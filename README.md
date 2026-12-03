@@ -2,7 +2,7 @@
 
 给定 B 站视频 BV 号，匿名采集评论区账号，按可配置规则打分，生成可直接导入的屏蔽名单。
 
-> 当前状态：**本地 MVP 可用**（采集 → 入库 → 评分 → 导出全链路已跑通，85 个测试）。
+> 当前状态：**本地 MVP 可用**（采集 → 入库 → 评分 → 导出全链路已跑通，123 个测试）。
 > GitHub Actions 自动化暂未启用，功能稳定后再公开仓库并接入。
 
 ## 能做什么
@@ -20,7 +20,10 @@ flowchart LR
 ```
 
 - 匿名采集：实测可翻完主评论与楼中楼，不需要 Cookie，不需要 WBI 签名。
-- 风控优先：限速、请求预算、风控码即停，全部在 `config/risk.yaml`。
+- 风控优先：限速、请求预算、风控码即停、普通错误有限重试，全部在 `config/risk.yaml`。
+- 断点续跑：`partial` 视频下次从上次页继续，每页落库一次游标。
+- 新鲜度窗口：默认跳过 12 小时内检查过的视频，避免重复抓取。
+- 热门发现：每日取热门列表第 1 页（50 条）入队，按队列采集。
 - 幂等入库：重复跑同一视频不会重复插入账号/评论。
 - 规则外置：昵称、等级、评论文本、动态多字段计分，改规则不动代码。
 - 可审计：判定带规则版本、命中规则、来源视频、采样完整度。
@@ -49,6 +52,19 @@ uv run python -m biliblock status
 默认每页间隔 1.5s、单视频主评论最多 40 页、每个主评论楼中楼最多 40 页。
 页数可用 `--max-main-pages` / `--max-reply-pages` 收紧；间隔在 `config/risk.yaml`，命令行不能调小。
 
+### 每日热门流程
+
+```bash
+# 1. 取热门第 1 页（50 条）入队
+uv run python -m biliblock discover --source popular
+
+# 2. 处理到期队列：跳过 12 小时内检查过的，最多 50 个
+uv run python -m biliblock run --queued --limit 50 --min-interval-hours 12
+```
+
+断点续跑：`partial` 的视频下次会从上次页继续，每页 checkpoint 一次。
+重复检查的量化与规避见 [`docs/duplicates.md`](docs/duplicates.md)。
+
 ### 人工复核
 
 ```bash
@@ -63,11 +79,12 @@ uv run python -m biliblock override --uid 123456 --decision allow --reason "正�
 | 命令 | 作用 |
 |---|---|
 | `init` | 建库，打印表与已注册组件 |
-| `collect` | 采集评论并入库（可多个 `--bvid`） |
+| `discover` | 取热门列表入队（默认 1 页 50 条） |
+| `collect` | 采集评论并入库（`--bvid` 或 `--queued`） |
 | `score` | 对库中全部账号评分 |
 | `export` | 从数据库导出名单 |
 | `run` | collect + score + export |
-| `status` | 视频、判定、账号、评论计数 |
+| `status` | 视频、到期、判定、账号、评论计数 |
 | `override` | 人工 block/allow，优先于自动判定 |
 
 通用参数：`--db`、`--rules config/rules.yaml`、`--risk config/risk.yaml`。
@@ -135,14 +152,16 @@ docs/
   architecture.md       架构设计
   feasibility.md        API 与格式调研、匿名实测记录
   extending.md          扩展指南
+  duplicates.md         重复检查评估与规避
 reference/original-skill/  原始 Android skill 存档
-tests/                  85 个测试，无真实网络请求
+tests/                  123 个测试，无真实网络请求
 ```
 
 ## 已知限制
 
 - 匿名采集会受 B 站风控与出口 IP 影响；失败时任务标记为 `partial`/`failed`，不代表「没有可疑账号」。
 - GitHub Actions 共享 IP 的可用性尚未实测。
+- 热门列表每页最多 50 条，总量动态（当前约 600–700 条）；默认只取 1 页。
 - 账号动态补全（把 7 分推到 10 分）尚未实现，当前 7–9 分一律留待人工复核。
 - 评分是启发式，不构成平台结论；导入前请自行复核。
 

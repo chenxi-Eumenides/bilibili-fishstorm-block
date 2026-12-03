@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import groupby
 
 from .db import utcnow
@@ -24,6 +24,10 @@ _CHUNK = 500
 
 # 评分引擎取用的最大评论条数（最近优先）
 _MAX_SCORING_COMMENTS = 20
+
+# list_due_videos 的默认状态集：排除 in_progress / blocked
+# （进行中的不该重复排队，blocked 是人工封存、不再自动采集）
+_DUE_STATUSES_DEFAULT: tuple[str, ...] = ("queued", "partial", "failed", "complete")
 
 
 def _iso_from_epoch(value: int | str | None) -> str | None:
@@ -41,6 +45,7 @@ def _dump(obj: object) -> str:
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
+    """sqlite3.Row → 普通 dict。"""
     return {key: row[key] for key in row.keys()}
 
 
@@ -57,29 +62,44 @@ def upsert_video(
     locator_type: str | None = None,
     locator_value: str | None = None,
     status: str = "queued",
+    source: str | None = None,
 ) -> None:
     """注册/更新视频。重复调用幂等：未提供的字段不覆盖已有值。
 
     默认状态 ``queued`` 不回退已有状态；显式传入其他状态才覆盖
     （状态流转的主入口是 :func:`update_video_status`）。
+    ``source`` 记录登记来源（cli / popular / issue）：传 None 保留旧值，
+    即首次登记的来源不会被后续不带你源的调用覆盖。
     """
     now = utcnow()
     conn.execute(
         """
         INSERT INTO videos (bvid, aid, status, requested_at, requested_by, issue_number,
-                            locator_type, locator_value, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            locator_type, locator_value, source, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(bvid) DO UPDATE SET
           aid = COALESCE(excluded.aid, aid),
           requested_by = COALESCE(excluded.requested_by, requested_by),
           issue_number = COALESCE(excluded.issue_number, issue_number),
           locator_type = COALESCE(excluded.locator_type, locator_type),
           locator_value = COALESCE(excluded.locator_value, locator_value),
+          source = COALESCE(excluded.source, source),
           status = CASE WHEN excluded.status = 'queued' THEN status
                         ELSE excluded.status END,
           updated_at = excluded.updated_at
         """,
-        (bvid, aid, status, now, requested_by, issue_number, locator_type, locator_value, now),
+        (
+            bvid,
+            aid,
+            status,
+            now,
+            requested_by,
+            issue_number,
+            locator_type,
+            locator_value,
+            source,
+            now,
+        ),
     )
     conn.commit()
 
@@ -116,13 +136,103 @@ def get_video(conn: sqlite3.Connection, bvid: str) -> dict | None:
 def list_videos(
     conn: sqlite3.Connection, *, status: str | None = None, limit: int | None = None
 ) -> list[dict]:
-    """列出视频，按登记时间升序；可按状态过滤、限制条数。"""
+    """列出视频，按登记时间升序；可按状态过滤、限制条数。
+
+    返回完整行 dict，含 source / last_checked_at / check_count。
+    """
     sql = "SELECT * FROM videos"
     params: list[object] = []
     if status is not None:
         sql += " WHERE status = ?"
         params.append(status)
     sql += " ORDER BY requested_at ASC, bvid ASC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
+    return [_row_to_dict(row) for row in conn.execute(sql, params)]
+
+
+def _parse_iso(value: str) -> datetime:
+    """按统一格式解析 UTC 时间戳；格式不符抛 ``ValueError``。
+
+    统一走 ``strptime`` + UTC 语义，不依赖本地时区
+    （naive datetime 之间的比较即 UTC 时间的比较）。
+    """
+    return datetime.strptime(value, _ISO_FMT)
+
+
+def mark_checked(conn: sqlite3.Connection, bvid: str, *, checked_at: str | None = None) -> None:
+    """记录一次采集尝试（成功或失败都算）。
+
+    刷新 ``last_checked_at``、``check_count`` 加一、``updated_at`` 同步更新。
+    ``checked_at`` 供测试或补录指定时间，缺省取当前 UTC。
+    """
+    now = utcnow()
+    conn.execute(
+        """
+        UPDATE videos
+        SET last_checked_at = ?,
+            check_count = check_count + 1,
+            updated_at = ?
+        WHERE bvid = ?
+        """,
+        (checked_at or now, now, bvid),
+    )
+    conn.commit()
+
+
+def is_due(conn: sqlite3.Connection, bvid: str, *, min_interval_hours: float) -> bool:
+    """判断视频是否到期、需要（重新）检查。
+
+    - 视频不存在或从未检查过（last_checked_at 为 NULL）→ True；
+    - last_checked_at 早于 ``now - min_interval_hours`` → True；
+    - last_checked_at 是损坏的时间字符串 → True（宁可多查一次也不漏检）。
+    时间解析/比较统一按 UTC，与 :func:`biliblock.db.utcnow` 格式一致。
+    """
+    row = conn.execute(
+        "SELECT last_checked_at FROM videos WHERE bvid = ?", (bvid,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return True
+    try:
+        last = _parse_iso(str(row[0]))
+    except ValueError:
+        return True
+    threshold = _parse_iso(utcnow()) - timedelta(hours=min_interval_hours)
+    return last < threshold
+
+
+def list_due_videos(
+    conn: sqlite3.Connection,
+    *,
+    min_interval_hours: float,
+    limit: int | None = None,
+    statuses: tuple[str, ...] = _DUE_STATUSES_DEFAULT,
+) -> list[dict]:
+    """列出到期待检查的视频（完整行 dict），供调度器按序消费。
+
+    - 只取指定状态（默认 queued/partial/failed/complete，
+      排除 in_progress 与 blocked）；
+    - 排序：从未检查过的最优先（``last_checked_at IS NULL DESC``），
+      其后按 last_checked_at、requested_at 升序（最久没查的排前面）；
+    - 到期判断与 :func:`is_due` 口径一致：NULL、早于阈值、
+      或格式损坏（NOT GLOB 统一时间形状）都视为到期；
+      时间阈值用 UTC 字符串比较（该格式下字典序即时间序）。
+    """
+    threshold = (_parse_iso(utcnow()) - timedelta(hours=min_interval_hours)).strftime(_ISO_FMT)
+    placeholders = ",".join("?" * len(statuses))
+    sql = f"""
+        SELECT * FROM videos
+        WHERE status IN ({placeholders})
+          AND (
+            last_checked_at IS NULL
+            OR last_checked_at < ?
+            OR last_checked_at NOT GLOB
+               '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
+          )
+        ORDER BY last_checked_at IS NULL DESC, last_checked_at ASC, requested_at ASC
+    """
+    params: list[object] = [*statuses, threshold]
     if limit is not None:
         sql += " LIMIT ?"
         params.append(limit)
@@ -216,7 +326,10 @@ def save_collection(
     new_count = sum(1 for cid in comment_ids if cid not in existing)
 
     with conn:
-        # 1. 视频行必须先存在（评论/观察记录的外键依赖）
+        # 1. 视频行必须先存在（评论/观察记录的外键依赖）。
+        #    ON CONFLICT 分支只更新 aid/status/updated_at，
+        #    刻意不触碰 source / last_checked_at / check_count：
+        #    采集落库不等于「登记」，来源与检查统计应保留调度层的值。
         conn.execute(
             """
             INSERT INTO videos (bvid, aid, status, requested_at, updated_at)
@@ -318,6 +431,30 @@ def save_video_run(
         ),
     )
     conn.commit()
+
+
+def latest_cursor(conn: sqlite3.Connection, bvid: str) -> dict | None:
+    """取该视频最近一次采集留下的续传游标（增量采集的起点）。
+
+    - 按 video_runs 的 rowid 倒序取最近一条非空 cursor_json；
+    - 没有任何记录、游标为 NULL、JSON 损坏或解析结果不是 dict → None。
+    """
+    row = conn.execute(
+        """
+        SELECT cursor_json FROM video_runs
+        WHERE bvid = ? AND cursor_json IS NOT NULL
+        ORDER BY rowid DESC
+        LIMIT 1
+        """,
+        (bvid,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        parsed = json.loads(row[0])
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 # ---------------------------------------------------------------- 评分与判定

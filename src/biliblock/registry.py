@@ -19,11 +19,20 @@ from .domain import VideoCollection
 
 
 class Collector(Protocol):
-    """采集器协议：一个实例可复用，按 BV 逐个采集。"""
+    """采集器协议：一个实例可复用，按 BV 逐个采集。
+
+    cursor 用于断点续跑；checkpoint 在每页完成后回调，供调用方持久化游标。
+    """
 
     name: str
 
-    def collect(self, bvid: str) -> VideoCollection: ...
+    def collect(
+        self,
+        bvid: str,
+        *,
+        cursor: dict | None = None,
+        checkpoint: Callable[[dict], None] | None = None,
+    ) -> VideoCollection: ...
 
 
 class Scorer(Protocol):
@@ -53,6 +62,8 @@ _EXPORTERS: dict[str, Exporter] = {}
 
 
 def register_collector(name: str) -> Callable[[Callable[..., Collector]], Callable[..., Collector]]:
+    """注册采集器工厂；重名直接报错，避免静默覆盖。"""
+
     def deco(factory: Callable[..., Collector]) -> Callable[..., Collector]:
         if name in _COLLECTORS:
             raise ValueError(f"collector 已注册: {name}")
@@ -63,6 +74,8 @@ def register_collector(name: str) -> Callable[[Callable[..., Collector]], Callab
 
 
 def register_scorer(name: str) -> Callable[[Callable[..., Scorer]], Callable[..., Scorer]]:
+    """注册评分器工厂；重名直接报错。"""
+
     def deco(factory: Callable[..., Scorer]) -> Callable[..., Scorer]:
         if name in _SCORERS:
             raise ValueError(f"scorer 已注册: {name}")
@@ -73,6 +86,8 @@ def register_scorer(name: str) -> Callable[[Callable[..., Scorer]], Callable[...
 
 
 def register_exporter(name: str, filename: str) -> Callable[[ExporterFn], ExporterFn]:
+    """注册导出格式及其默认文件名；重名直接报错。"""
+
     def deco(fn: ExporterFn) -> ExporterFn:
         if name in _EXPORTERS:
             raise ValueError(f"exporter 已注册: {name}")
@@ -83,6 +98,7 @@ def register_exporter(name: str, filename: str) -> Callable[[ExporterFn], Export
 
 
 def get_collector(name: str, **kwargs) -> Collector:
+    """按名称创建采集器；未知名称时列出可用项。"""
     try:
         return _COLLECTORS[name](**kwargs)
     except KeyError:
@@ -90,6 +106,7 @@ def get_collector(name: str, **kwargs) -> Collector:
 
 
 def get_scorer(name: str, **kwargs) -> Scorer:
+    """按名称创建评分器；未知名称时列出可用项。"""
     try:
         return _SCORERS[name](**kwargs)
     except KeyError:
@@ -97,6 +114,7 @@ def get_scorer(name: str, **kwargs) -> Scorer:
 
 
 def get_exporter(name: str) -> Exporter:
+    """按名称取导出格式；未知名称时列出可用项。"""
     try:
         return _EXPORTERS[name]
     except KeyError:
@@ -104,12 +122,15 @@ def get_exporter(name: str) -> Exporter:
 
 
 def collector_names() -> Iterable[str]:
+    """已注册的采集器名称。"""
     return tuple(sorted(_COLLECTORS))
 
 
 def scorer_names() -> Iterable[str]:
+    """已注册的评分器名称。"""
     return tuple(sorted(_SCORERS))
 
 
 def exporter_names() -> Iterable[str]:
+    """已注册的导出格式名称。"""
     return tuple(sorted(_EXPORTERS))

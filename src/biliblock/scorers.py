@@ -18,4 +18,5 @@ class RuleScorer:
         self.version = ruleset.version
 
     def evaluate(self, account: dict) -> dict:
+        """对单个账号证据计分并返回判定。"""
         return decide(account, self.ruleset)

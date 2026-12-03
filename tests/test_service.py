@@ -22,8 +22,11 @@ class FakeCollector:
     def __init__(self, payload: dict[str, VideoCollection]) -> None:
         self.payload = payload
 
-    def collect(self, bvid: str) -> VideoCollection:
-        return self.payload[bvid]
+    def collect(self, bvid: str, *, cursor=None, checkpoint=None) -> VideoCollection:
+        collection = self.payload[bvid]
+        if checkpoint is not None:
+            checkpoint(collection.cursor)
+        return collection
 
 
 def _collection(bvid: str) -> VideoCollection:
@@ -104,3 +107,64 @@ def test_repeated_collection_is_idempotent(tmp_path: Path) -> None:
     second = collect_videos(conn, run_id="r3", collector=collector, bvids=["BV3"])
     assert first[0]["new_comments"] == 2
     assert second[0]["new_comments"] == 0
+
+
+class RecordingCollector:
+    """记录 service 传入的 cursor，用于验证断点续跑接线。"""
+
+    name = "recording"
+
+    def __init__(self, bvid: str) -> None:
+        self.bvid = bvid
+        self.cursor = None
+
+    def collect(self, bvid: str, *, cursor=None, checkpoint=None) -> VideoCollection:
+        self.cursor = cursor
+        collection = VideoCollection(bvid=bvid, aid=1, reached_end=True)
+        collection.cursor = {"main_done": True, "main_offset": "", "roots": []}
+        if checkpoint is not None:
+            checkpoint(collection.cursor)
+        return collection
+
+
+def test_queued_video_resumes_from_stored_cursor(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    repo.upsert_video(conn, bvid="BV4", status="queued")
+    repo.start_run(conn, run_id="old", mode="anonymous", rule_version=ruleset.version)
+    repo.save_video_run(
+        conn,
+        run_id="old",
+        bvid="BV4",
+        status="in_progress",
+        sampling={},
+        cursor={"main_done": False, "main_offset": "CAEiAggC", "roots": []},
+    )
+    collector = RecordingCollector("BV4")
+
+    repo.start_run(conn, run_id="new", mode="anonymous", rule_version=ruleset.version)
+    collect_videos(conn, run_id="new", collector=collector, bvids=["BV4"])
+
+    assert collector.cursor is not None
+    assert collector.cursor["main_offset"] == "CAEiAggC"
+
+
+def test_complete_video_ignores_stale_cursor(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    repo.upsert_video(conn, bvid="BV5", status="complete")
+    repo.start_run(conn, run_id="old", mode="anonymous", rule_version=ruleset.version)
+    repo.save_video_run(
+        conn,
+        run_id="old",
+        bvid="BV5",
+        status="partial",
+        sampling={},
+        cursor={"main_done": False, "main_offset": "X", "roots": []},
+    )
+    collector = RecordingCollector("BV5")
+
+    repo.start_run(conn, run_id="new", mode="anonymous", rule_version=ruleset.version)
+    collect_videos(conn, run_id="new", collector=collector, bvids=["BV5"])
+
+    assert collector.cursor is None
