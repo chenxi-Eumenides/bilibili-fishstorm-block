@@ -66,6 +66,7 @@ Issue Form 的标签固定为 `video-request`，字段：
    - `request:invalid`：格式错误或超配额
 5. 每日任务处理完该视频后，再回评一次结果（状态、本次账号/评论、该视频累计、Release）。
    为避免 partial 视频连续多天续跑时刷屏，只在「首次处理」和「完成/失败」时回评，最多两条。
+   `complete` 时打 `request:done` 并自动关闭 Issue；`partial` 保持打开。
 6. 同一 Issue 不重复入队；重复提交只提示状态。
 
 ### 申诉（不审核）
@@ -81,7 +82,8 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 4. 第 1、2 次：下一次发布中移出；发布完成后清除临时标记，过期后再次扫到会重新加入；
 5. 第 3 次：永久排除，之后不再加入；
 6. 不立即改写当前 Release；统一在下一次每日发布生效；
-7. 回评处理结果，打 `appeal:removed` / `appeal:permanent` / `appeal:not-listed` / `appeal:invalid` 标签。
+7. 回评处理结果，打 `appeal:removed` / `appeal:permanent` / `appeal:not-listed` / `appeal:invalid` 标签；
+8. 回评后自动关闭 Issue。
 
 申诉不影响自动判定，因此临时窗口过期后不需要重跑规则，账号会按原 verdict 再次出现。
 

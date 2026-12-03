@@ -27,6 +27,8 @@ jobs:
             --description "视频已在库中" --force >/dev/null 2>&1 || true
           gh label create "request:invalid" --color "5319E7" \
             --description "BV 无效或超出配额" --force >/dev/null 2>&1 || true
+          gh label create "request:done" --color "0E8A16" \
+            --description "已处理完成" --force >/dev/null 2>&1 || true
           gh label create "appeal" --color "D93F0B" \
             --description "UID 申诉" --force >/dev/null 2>&1 || true
           gh label create "appeal:removed" --color "FBCA04" \

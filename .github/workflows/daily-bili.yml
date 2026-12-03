@@ -119,6 +119,11 @@ jobs:
             body="$(printf '### 视频处理结果\n\n- BV：`%s`\n- 状态：%s\n- 本次涉及账号：%s（新增 %s）\n- 本次新增评论：%s\n- 该视频累计：账号 %s / 评论 %s\n- 采样说明：%s\n- 当日 Release：`%s`\n\n> 结果为启发式筛查，可能不完整，仅供导入参考。\n' \
               "$bvid" "$label" "$accounts" "$new_accounts" "$new_comments" "$video_accounts" "$video_comments" "${reason:-无}" "$tag")"
             gh issue comment "$num" --body "$body"
+            if [ "$status" = "complete" ]; then
+              gh label create "request:done" --force >/dev/null 2>&1 || true
+              gh issue edit "$num" --add-label "request:done"
+              gh issue close "$num" --reason completed
+            fi
           done
 
       - name: 发布 Release

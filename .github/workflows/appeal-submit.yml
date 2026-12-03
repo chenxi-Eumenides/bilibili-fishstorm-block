@@ -121,3 +121,12 @@ jobs:
             "$uid" "$action" "$count")"
           gh issue comment "$ISSUE_NUMBER" --body "$body"
           gh issue edit "$ISSUE_NUMBER" --add-label "$label"
+
+      - name: 关闭申诉 Issue
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue close "$ISSUE_NUMBER" --reason completed
