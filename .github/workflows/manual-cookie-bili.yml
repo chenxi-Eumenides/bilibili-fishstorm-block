@@ -1,5 +1,5 @@
 # 维护者手动兜底：带 Cookie 的点采或日跑。
-# 注意：定时任务（daily.yml）永远匿名运行；本文件只允许 workflow_dispatch 手动触发，
+# 注意：定时任务（daily-bili.yml）永远匿名运行；本文件只允许 workflow_dispatch 手动触发，
 # 且 environment "bili-cookie" 需要人工批准后才注入 Secret。不要把它改成 schedule。
 name: 手动 Cookie 任务
 
@@ -64,7 +64,7 @@ jobs:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
         run: |
           set -euo pipefail
-          # 与 daily.yml 相同的显式预算参数；这里带 Cookie，可访问仅登录可见的内容
+          # 与 daily-bili.yml 相同的显式预算参数；这里带 Cookie，可访问仅登录可见的内容
           uv run python -m biliblock --db "$DB_PATH" daily \
             --popular-pages 1 --issue-limit 50 --popular-limit 50 \
             --max-main-pages 1 --max-reply-pages 1 \

@@ -330,10 +330,10 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 | Workflow | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff / mypy / pytest |
-| `probe.yml` | 手动 | 只读 | 1 视频 1 页，验证 Actions 出口 IP |
-| `issue.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
-| `daily.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
-| `manual-cookie.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
+| `probe-bili.yml` | 手动 | 只读 | 1 视频 1 页，验证 Actions 出口 IP |
+| `issue-submit.yml` | `issues: opened`（标签 `video-request`） | `issues: write`, `contents: write` | 校验 BV/配额/去重，登记到 `data` 分支；不访问 B 站 |
+| `daily-bili.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
+| `manual-cookie-bili.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
 
 安全约束：
 

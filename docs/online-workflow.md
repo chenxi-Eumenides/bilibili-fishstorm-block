@@ -7,10 +7,10 @@
 | 文件 | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
-| `probe.yml` | 手动 | 只读 | 1 个视频、1 页、不抓楼中楼，验证 Actions 出口 IP |
-| `issue.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
-| `daily.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
-| `manual-cookie.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
+| `probe-bili.yml` | 手动 | 只读 | 1 个视频、1 页、不抓楼中楼，验证 Actions 出口 IP |
+| `issue-submit.yml` | Issue opened（`video-request`） | `contents: write`, `issues: write` | 校验 BV、入队、回评、打标签，不访问 B 站 |
+| `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
+| `manual-cookie-bili.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
 
 ## 2. 每日流程
 
@@ -84,11 +84,11 @@ Issue Form 的标签固定为 `video-request`，字段：
 
 ## 6. Cookie 兜底（可选）
 
-定时任务永远匿名。只有 `manual-cookie.yml` 使用 Cookie：
+定时任务永远匿名。只有 `manual-cookie-bili.yml` 使用 Cookie：
 
 1. 仓库 Settings → Environments 新建 `bili-cookie`，添加 Required reviewers（维护者本人）。
 2. Settings → Secrets and variables → Actions 新建 `BILI_COOKIE`，值为 `SESSDATA=...; bili_jct=...`。
-3. 手动运行 `manual-cookie.yml`，批准后才会注入。
+3. 手动运行 `manual-cookie-bili.yml`，批准后才会注入。
 4. 用完可删除 Secret 或轮换；不要把它写进 Issue、日志、Release。
 
 安全边界：
