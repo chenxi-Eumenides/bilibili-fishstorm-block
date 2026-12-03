@@ -386,7 +386,7 @@ def test_save_collection_counts_and_dedup(conn: sqlite3.Connection) -> None:
     )
     result = save_collection(conn, run_id="run-1", collection=collection)
     # 重复的 c1 去重：评论计 2 条，且均为新增
-    assert result == {"accounts": 2, "comments": 2, "new_comments": 2}
+    assert result == {"accounts": 2, "new_accounts": 2, "comments": 2, "new_comments": 2}
 
     row = conn.execute("SELECT * FROM comments WHERE comment_id = 'c1'").fetchone()
     assert row["text"] == "评论"
@@ -399,7 +399,7 @@ def test_save_collection_counts_and_dedup(conn: sqlite3.Connection) -> None:
 
     # 幂等：同一 collection 重复落库，新评论数为 0，行数不变
     result2 = save_collection(conn, run_id="run-1", collection=collection)
-    assert result2 == {"accounts": 2, "comments": 2, "new_comments": 0}
+    assert result2 == {"accounts": 2, "new_accounts": 0, "comments": 2, "new_comments": 0}
     assert conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 2

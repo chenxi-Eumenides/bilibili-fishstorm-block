@@ -393,7 +393,9 @@ def cmd_daily(args) -> int:
             "popular": len(popular_queue),
             "total": len(bvids),
         },
+        "issue_updates": [],
     }
+    results: list[dict] = []
     if not bvids:
         summary["note"] = "没有要处理的视频"
     else:
@@ -421,6 +423,23 @@ def cmd_daily(args) -> int:
             "videos": results,
         })
 
+    # 本次新增统计 + 需要回评的 Issue
+    summary["new_accounts"] = sum(r.get("new_accounts", 0) for r in results)
+    summary["new_comments"] = sum(r.get("new_comments", 0) for r in results)
+    for result in results:
+        video = repo.get_video(conn, result["bvid"])
+        if not video or not video.get("issue_number"):
+            continue
+        summary["issue_updates"].append({
+            "issue_number": video["issue_number"],
+            "bvid": result["bvid"],
+            "status": result["status"],
+            "accounts": result.get("accounts", 0),
+            "new_accounts": result.get("new_accounts", 0),
+            "new_comments": result.get("new_comments", 0),
+            "stop_reason": result.get("sampling", {}).get("stop_reason", ""),
+        })
+
     # 3. 评分 + 导出（7~9 分默认不导出）
     summary["score"] = score_accounts(conn, scorer=RuleScorer(ruleset))
     formats = [x.strip() for x in args.formats.split(",") if x.strip()]
@@ -428,6 +447,7 @@ def cmd_daily(args) -> int:
         conn, rule_version=ruleset.version, outdir=args.outdir,
         formats=formats, include_uncertain=False,
     )
+    summary["totals"] = repo.database_stats(conn, ruleset.version)
     print(json.dumps(summary, ensure_ascii=False))
     conn.close()
     return 0

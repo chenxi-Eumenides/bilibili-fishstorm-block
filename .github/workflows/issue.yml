@@ -113,7 +113,7 @@ jobs:
             echo "| 重复提交 | $duplicates |"
             echo "| 无效 / 超配额 | $invalid |"
             echo
-            echo "名单会在下一个每日任务（UTC 23:17）中生成。"
+            echo "名单会在下一个每日任务（UTC 23:17）中生成；处理完成后会在本 Issue 回复结果。"
             if [ "$rejected" -gt 0 ]; then
               echo
               echo "<details><summary>被拒绝的明细</summary>"

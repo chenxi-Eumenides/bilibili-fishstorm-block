@@ -347,7 +347,7 @@ def save_collection(
             by_uid[comment.uid] = AccountRecord(uid=comment.uid)
     accounts = sorted(by_uid.values(), key=lambda a: a.uid)
 
-    # 预先统计「本次真正新增」的评论：分块 IN 查询库中已有的 comment_id
+    # 预先统计「本次真正新增」的评论与账号：分块 IN 查询库中已有的 id
     comment_ids = list(comments)
     existing: set[str] = set()
     for start in range(0, len(comment_ids), _CHUNK):
@@ -356,6 +356,15 @@ def save_collection(
         sql = f"SELECT comment_id FROM comments WHERE comment_id IN ({placeholders})"
         existing.update(row[0] for row in conn.execute(sql, chunk))
     new_count = sum(1 for cid in comment_ids if cid not in existing)
+
+    account_uids = [account.uid for account in accounts]
+    existing_uids: set[int] = set()
+    for start in range(0, len(account_uids), _CHUNK):
+        uid_chunk = account_uids[start : start + _CHUNK]
+        placeholders = ",".join("?" * len(uid_chunk))
+        sql = f"SELECT uid FROM accounts WHERE uid IN ({placeholders})"
+        existing_uids.update(int(row[0]) for row in conn.execute(sql, uid_chunk))
+    new_accounts = sum(1 for uid in account_uids if uid not in existing_uids)
 
     with conn:
         # 1. 视频行必须先存在（评论/观察记录的外键依赖）。
@@ -429,7 +438,12 @@ def save_collection(
                     for a in accounts
                 ],
             )
-    return {"accounts": len(accounts), "comments": len(comments), "new_comments": new_count}
+    return {
+        "accounts": len(accounts),
+        "new_accounts": new_accounts,
+        "comments": len(comments),
+        "new_comments": new_count,
+    }
 
 
 def save_video_run(
@@ -674,3 +688,24 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
         for item in out:
             item["source_bvids"] = sorted(bvids.get(item["uid"], ()))
     return out
+
+
+def database_stats(conn: sqlite3.Connection, rule_version: str) -> dict:
+    """库的总量统计，用于 Release 说明与监控。
+
+    - accounts/comments/videos：全库累计；
+    - verdicts：当前规则版本下的判定分布；
+    - exports：按最终 verdict（含人工覆盖）统计可导出行数。
+    """
+    counts = {
+        table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+        for table in ("accounts", "comments", "videos")
+    }
+    verdicts = {row[0]: int(row[1]) for row in conn.execute(
+        "SELECT verdict, COUNT(*) FROM verdicts WHERE rule_version = ? GROUP BY verdict",
+        (rule_version,),
+    )}
+    exports: dict[str, int] = {}
+    for row in export_rows(conn, rule_version):
+        exports[row["verdict"]] = exports.get(row["verdict"], 0) + 1
+    return {**counts, "verdicts": verdicts, "exports": exports}

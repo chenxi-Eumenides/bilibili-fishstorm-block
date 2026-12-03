@@ -188,6 +188,7 @@ def export_all(
     return {
         "rule_version": rule_version,
         "selected": len(selected),
+        "new_selected": len(new_rows),
         "by_verdict": by_verdict,
         "files": files,
     }

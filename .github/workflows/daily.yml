@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 # 数据分支写锁：任何时刻只有一个任务在写，排队执行
 concurrency:
@@ -51,19 +52,57 @@ jobs:
           {
             echo "## 每日流水线报告"
             echo
+            echo "### 本次运行"
             echo "- 热门新发现：$(jq -r '.discovered.new // 0' /tmp/daily.json)"
             echo "- 队列总量：$(jq -r '.queue.total // 0' /tmp/daily.json)"
             echo "- 请求预算已用：$(jq -r '.requests // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
-            echo "- 导出选中：$(jq -r '.export.selected // 0' /tmp/daily.json)"
+            echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
+            echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
+            echo "- 导出：全量 $(jq -r '.export.selected // 0' /tmp/daily.json) / 新增 $(jq -r '.export.new_selected // 0' /tmp/daily.json)"
             echo
-            echo "### 计分分布"
+            echo "### 累计总量"
+            echo "- 账号：$(jq -r '.totals.accounts // 0' /tmp/daily.json)"
+            echo "- 评论：$(jq -r '.totals.comments // 0' /tmp/daily.json)"
+            echo "- 视频：$(jq -r '.totals.videos // 0' /tmp/daily.json)"
+            echo
+            echo "### 判定分布（全库）"
+            jq -r '.totals.verdicts // {} | to_entries[] | "- \(.key)：\(.value)"' /tmp/daily.json
+            echo
+            echo "### 本次计分"
             jq -r '.score.counts // {} | to_entries[] | "- \(.key)：\(.value)"' /tmp/daily.json
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 提交数据分支
         run: |
           bash scripts/data_branch.sh commit "$RUNNER_TEMP/data" "daily: ${{ github.run_id }} 数据更新"
+
+      - name: 回评提交过 BV 的 Issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/daily.json ] || exit 0
+          tag="daily-$(date -u +%F)"
+          jq -c '.issue_updates[]?' /tmp/daily.json | while IFS= read -r item; do
+            num="$(jq -r '.issue_number' <<<"$item")"
+            bvid="$(jq -r '.bvid' <<<"$item")"
+            status="$(jq -r '.status' <<<"$item")"
+            accounts="$(jq -r '.accounts' <<<"$item")"
+            new_accounts="$(jq -r '.new_accounts' <<<"$item")"
+            new_comments="$(jq -r '.new_comments' <<<"$item")"
+            reason="$(jq -r '.stop_reason // ""' <<<"$item")"
+            case "$status" in
+              complete) label="已完成" ;;
+              partial) label="部分采集，下次继续" ;;
+              failed) label="本次失败" ;;
+              *) label="$status" ;;
+            esac
+            body="$(printf '### 视频处理结果\n\n- BV：`%s`\n- 状态：%s\n- 本次涉及账号：%s（新增 %s）\n- 本次新增评论：%s\n- 采样说明：%s\n- 当日 Release：`%s`\n\n> 结果为启发式筛查，可能不完整，仅供导入参考。\n' \
+              "$bvid" "$label" "$accounts" "$new_accounts" "$new_comments" "${reason:-无}" "$tag")"
+            gh issue comment "$num" --body "$body"
+          done
 
       - name: 发布 Release
         env:
@@ -75,13 +114,26 @@ jobs:
           {
             echo "## 每日屏蔽名单（$(date -u +%F)）"
             echo
+            echo "### 本次运行"
             echo "- 热门新发现：$(jq -r '.discovered.new // 0' /tmp/daily.json)"
-            echo "- 队列总量：$(jq -r '.queue.total // 0' /tmp/daily.json)"
-            echo "- 导出选中：$(jq -r '.export.selected // 0' /tmp/daily.json)"
+            echo "- 处理队列：$(jq -r '.queue.total // 0' /tmp/daily.json)"
+            echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
+            echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
             echo
-            echo "### 计分分布"
-            jq -r '.score.counts // {} | to_entries[] | "- \(.key)：\(.value)"' /tmp/daily.json
+            echo "### 导出"
+            echo "- 全量屏蔽 UID：$(jq -r '.export.selected // 0' /tmp/daily.json)"
+            echo "- 本次新增 UID：$(jq -r '.export.new_selected // 0' /tmp/daily.json)"
+            echo "- 主文件：\`piliplus-blackMids.json\`（全量，PiliPlus 直接导入）"
+            echo "- 增量文件：\`piliplus-new.json\`（最近 26 小时新增，可选）"
+            echo
+            echo "### 累计总量"
+            echo "- 账号：$(jq -r '.totals.accounts // 0' /tmp/daily.json)"
+            echo "- 评论：$(jq -r '.totals.comments // 0' /tmp/daily.json)"
+            echo "- 视频：$(jq -r '.totals.videos // 0' /tmp/daily.json)"
+            echo
+            echo "### 判定分布（全库）"
+            jq -r '.totals.verdicts // {} | to_entries[] | "- \(.key)：\(.value)"' /tmp/daily.json
             echo
             echo "> 数据库（SQLite）保存在 data 分支，不随 Release 发布。"
             echo "> 结果为启发式筛查，可能不完整，仅供导入参考。"

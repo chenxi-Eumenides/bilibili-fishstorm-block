@@ -63,19 +63,23 @@ Issue Form 的标签固定为 `video-request`，字段：
    - `request:queued`：至少一个入队
    - `request:duplicate`：全部已存在
    - `request:invalid`：格式错误或超配额
-5. 同一 Issue 不重复回评；重复提交只提示状态。
+5. 每日任务处理完该视频后，再回评一次结果（状态、账号数、新增评论、Release）。
+6. 同一 Issue 不重复入队；重复提交只提示状态。
 
 ## 5. Release
 
 - tag：`daily-YYYY-MM-DD`；同日重跑用 `gh release upload --clobber`。
 - 资产：
-  - `piliplus-blackMids.json`（全量 block）
-  - `piliplus-new.json`（最近 26 小时新增）
-  - `uids.csv`
-  - `canonical.json`
-  - 当日采样摘要（来自 daily JSON）
+  - `piliplus-blackMids.json`（**全量** block，主文件）
+  - `piliplus-new.json`（最近 26 小时新增，可选增量）
+  - `uids.csv`（全量）
+  - `canonical.json`（全量）
 - 不上传 SQLite；数据库只在 data 分支。
-- Release 说明包含：新增视频数、处理队列数、block/uncertain/pass、导出数、失败数。
+- Release 说明包含：
+  - 本次运行：热门新发现、处理队列、新增账号/评论、失败数
+  - 导出：全量 UID 数 + 本次新增 UID 数
+  - 累计总量：账号、评论、视频
+  - 判定分布（全库）
 
 ## 6. Cookie 兜底（可选）
 
