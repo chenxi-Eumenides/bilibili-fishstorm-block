@@ -1,0 +1,142 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "cursor": {
+      "is_begin": true,
+      "prev": 0,
+      "base_score": 0,
+      "self_area": 0,
+      "is_end": false,
+      "mode": 3,
+      "all_count": 5,
+      "support_mode": [2, 3],
+      "pagination_reply": {
+        "next_offset": "{\"offset\":\"FAKE-OFFSET-2\"}"
+      }
+    },
+    "replies": [
+      {
+        "rpid": 300000001,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2001,
+        "root": 0,
+        "parent": 0,
+        "dialog": 0,
+        "like": 3,
+        "member": {
+          "mid": "2001",
+          "uname": "测试用户甲",
+          "sex": "保密",
+          "sign": "签名甲",
+          "avatar": "http://i0.hdslb.com/bfs/face/a1.jpg",
+          "level_info": {
+            "current_level": 2,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "pendant": {"pid": 0, "name": "", "image": "", "expire": 0},
+          "rank": "10000",
+          "vipInfo": {"status": 0, "type": 0},
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "reply_control": {"location": "IP属地：测试"},
+        "content": {"message": "第一条测试评论", "plat": 1, "device": "phone"},
+        "ctime": 1700000101,
+        "like": 3,
+        "rcount": 2
+      },
+      {
+        "rpid": 300000002,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2002,
+        "root": 0,
+        "parent": 0,
+        "dialog": 0,
+        "like": 1,
+        "member": {
+          "mid": "2002",
+          "uname": "测试用户乙",
+          "sex": "男",
+          "sign": "签名乙",
+          "avatar": "http://i0.hdslb.com/bfs/face/a2.jpg",
+          "level_info": {
+            "current_level": 6,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "第二条测试评论", "plat": 4, "device": "pc"},
+        "ctime": 1700000102,
+        "like": 1,
+        "rcount": 25
+      },
+      {
+        "rpid": 300000003,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2003,
+        "root": 0,
+        "parent": 0,
+        "dialog": 0,
+        "like": 0,
+        "member": {
+          "mid": "2003",
+          "uname": "测试用户丙",
+          "sex": "女",
+          "sign": "",
+          "avatar": "http://i0.hdslb.com/bfs/face/a3.jpg",
+          "level_info": {
+            "current_level": 4,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "第三条测试评论", "plat": 1, "device": "phone"},
+        "ctime": 1700000103,
+        "like": 0,
+        "rcount": 0
+      },
+      {
+        "rpid": 300000004,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 0,
+        "root": 0,
+        "parent": 0,
+        "dialog": 0,
+        "like": 0,
+        "member": {
+          "mid": "«测试屏蔽»",
+          "uname": "测试屏蔽用户",
+          "sex": "保密",
+          "sign": "",
+          "avatar": "http://i0.hdslb.com/bfs/face/a4.jpg",
+          "level_info": {
+            "current_level": 1,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "遮蔽账号的测试评论", "plat": 1, "device": "phone"},
+        "ctime": 1700000104,
+        "like": 0,
+        "rcount": 0
+      }
+    ],
+    "top_replies": null
+  }
+}

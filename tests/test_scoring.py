@@ -76,15 +76,26 @@ DECIDE_CASES = [
     ),
     (
         "已visited→不再待补",
-        {"uid": 4, "name": "小鲸", "level": 6, "comments": ["本鱼不同意"],
-         "dynamics": [], "visited": True},
+        {
+            "uid": 4,
+            "name": "小鲸",
+            "level": 6,
+            "comments": ["本鱼不同意"],
+            "dynamics": [],
+            "visited": True,
+        },
         "uncertain",
         8,
     ),
     (
         "繁体魚→3分",
-        {"uid": 5, "name": "大肥魚-", "level": 4, "comments": ["操作菜先係實機演示嘅靈魂"],
-         "dynamics": []},
+        {
+            "uid": 5,
+            "name": "大肥魚-",
+            "level": 4,
+            "comments": ["操作菜先係實機演示嘅靈魂"],
+            "dynamics": [],
+        },
         "visit",
         3,
     ),
@@ -122,8 +133,13 @@ def test_norm(label: str, got: tuple, want: tuple) -> None:
 
 # ---- 补充：partial_score 与 review 优先（旧脚本语义的边界覆盖）----
 def test_partial_score_ignores_dynamic_and_signature(ruleset: RuleSet) -> None:
-    acct = {"level": 2, "name": "肥鱼", "comments": ["本鱼"],
-            "dynamics": ["【命中】x"], "signature": "签名"}
+    acct = {
+        "level": 2,
+        "name": "肥鱼",
+        "comments": ["本鱼"],
+        "dynamics": ["【命中】x"],
+        "signature": "签名",
+    }
     p, _ = partial_score(acct, ruleset)
     # level(7) + name(肥鱼 10 + 鱼 3) + 本鱼(5) = 25，动态/签名不参与
     assert p == 25
@@ -131,16 +147,27 @@ def test_partial_score_ignores_dynamic_and_signature(ruleset: RuleSet) -> None:
 
 def test_decide_review_overrides(ruleset: RuleSet) -> None:
     # review=pass 时即使分数极高也放行，stage=review
-    acct = {"uid": 9, "name": "家的肥鱼", "level": 2,
-            "comments": ["这AI比人还像人"], "dynamics": ["【命中】x"], "review": "pass"}
+    acct = {
+        "uid": 9,
+        "name": "家的肥鱼",
+        "level": 2,
+        "comments": ["这AI比人还像人"],
+        "dynamics": ["【命中】x"],
+        "review": "pass",
+    }
     d = decide(acct, ruleset)
     assert d["verdict"] == "pass" and d["stage"] == "review"
 
 
 def test_decide_matched_ids(ruleset: RuleSet) -> None:
     # 35 分用例的命中集合：名称三条 + 等级一条 + 评论一条
-    acct = {"uid": 2, "name": "家的肥鱼", "level": 2,
-            "comments": ["这AI比人还像人"], "dynamics": ["今天天气不错"]}
+    acct = {
+        "uid": 2,
+        "name": "家的肥鱼",
+        "level": 2,
+        "comments": ["这AI比人还像人"],
+        "dynamics": ["今天天气不错"],
+    }
     d = decide(acct, ruleset)
     ids = [m["id"] for m in d["matched"]]
     assert set(ids) == {"name_10", "name_5", "name_3", "lv_le2", "cmt_10_bi_hai"}

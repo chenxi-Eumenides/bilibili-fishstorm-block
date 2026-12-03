@@ -80,23 +80,26 @@ sequenceDiagram
 ├── config/
 │   └── rules.yaml              # 评分规则（已从旧脚本迁移）
 ├── src/biliblock/
-│   ├── cli.py                  # 命令入口：collect / score / export / run / selftest
+│   ├── cli.py                  # 命令入口：collect / score / export / run / override
+│   ├── service.py              # 编排：采集 → 评分 → 导出
+│   ├── registry.py             # collector / scorer / exporter 注册表
+│   ├── protocols.py            # JsonClient、Params 等跨层协议
+│   ├── risk.py                 # 限速器、请求预算、GuardedClient
 │   ├── config.py               # 路径、环境变量、运行配置
 │   ├── db.py                   # SQLite 连接、迁移、事务
 │   ├── repository.py           # 幂等 upsert、查询、人工覆盖
 │   ├── domain.py               # dataclass：Video / Account / Comment / Verdict / Run
 │   ├── rules.py                # YAML 规则加载与校验
 │   ├── scoring.py              # 计分引擎（已迁移）
-│   ├── overrides.py            # 人工复核读写与优先级
+│   ├── scorers.py              # 内置 RuleScorer
 │   ├── collector/
-│   │   ├── client.py           # HTTP 客户端、WBI 签名、限速、风控识别
-│   │   ├── comments.py         # 主评论 + 楼中楼分页与断点续跑
-│   │   └── dynamics.py         # 动态补全（可选，低优先级）
+│   │   ├── client.py           # HTTP 客户端、风控码识别
+│   │   ├── comments.py         # 主评论 + 楼中楼分页
+│   │   └── bilibili.py         # 内置采集器（限速 + 预算）
 │   ├── exporters/
-│   │   ├── piliplus.py         # 纯 int JSON 数组（已迁移）
+│   │   ├── piliplus.py         # 纯 int JSON 数组
 │   │   ├── canonical.py        # uids.json
 │   │   └── csv.py              # uids.csv
-│   └── service.py              # 编排：collect → score → export
 ├── docs/
 │   ├── architecture.md         # 本文件
 │   └── feasibility.md          # API/格式调研结论
@@ -323,14 +326,14 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 
 ## 10. 实施路线
 
-### 阶段 A：本地 MVP（当前）
+### 阶段 A：本地 MVP（已完成）
 
 - [x] 目录与依赖初始化
 - [x] 规则 YAML + 评分引擎 + PiliPlus formatter + 单测
-- [ ] HTTP 客户端与匿名评论采集（主评论 + 楼中楼第一页）
-- [ ] SQLite schema / repository / 幂等入库
-- [ ] CLI：`collect` / `score` / `export` / `run`
-- [ ] 用真实 BV 跑通端到端，输出 PiliPlus 文件
+- [x] HTTP 客户端与匿名评论采集（主评论 + 楼中楼分页）
+- [x] SQLite schema / repository / 幂等入库
+- [x] CLI：`collect` / `score` / `export` / `run` / `status` / `override`
+- [x] 用真实 BV 跑通端到端，输出 PiliPlus 文件
 
 验收：重复跑同一 BV 不产生重复账号；导出文件可直接导入 PiliPlus；风控时明确报错退出。
 

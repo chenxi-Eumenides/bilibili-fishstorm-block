@@ -1,0 +1,94 @@
+-- biliblock SQLite schema v1
+-- 幂等：所有写入使用 INSERT ... ON CONFLICT DO UPDATE / DO NOTHING。
+
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS videos (
+  bvid            TEXT PRIMARY KEY,
+  aid             INTEGER,
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued','in_progress','partial','complete','blocked','failed')),
+  requested_at    TEXT NOT NULL,
+  requested_by    TEXT,
+  issue_number    INTEGER UNIQUE,
+  locator_type    TEXT,
+  locator_value   TEXT,
+  last_run_id     TEXT,
+  last_error_code TEXT,
+  updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS accounts (
+  uid              INTEGER PRIMARY KEY CHECK (uid > 0),
+  latest_name      TEXT,
+  latest_level     INTEGER,
+  latest_signature TEXT,
+  first_seen_at    TEXT NOT NULL,
+  last_seen_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS comments (
+  comment_id   TEXT PRIMARY KEY,
+  uid          INTEGER NOT NULL REFERENCES accounts(uid),
+  bvid         TEXT NOT NULL REFERENCES videos(bvid),
+  root_rpid    TEXT,
+  text         TEXT NOT NULL,
+  created_at   TEXT,
+  first_run_id TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_uid_idx ON comments(uid);
+CREATE INDEX IF NOT EXISTS comments_video_idx ON comments(bvid);
+
+CREATE TABLE IF NOT EXISTS observations (
+  uid           INTEGER NOT NULL REFERENCES accounts(uid),
+  bvid          TEXT NOT NULL REFERENCES videos(bvid),
+  run_id        TEXT NOT NULL,
+  level         INTEGER,
+  name          TEXT,
+  signature     TEXT,
+  dynamics_json TEXT,
+  sampled_at    TEXT NOT NULL,
+  PRIMARY KEY (uid, bvid, run_id)
+);
+
+CREATE TABLE IF NOT EXISTS verdicts (
+  uid          INTEGER NOT NULL REFERENCES accounts(uid),
+  rule_version TEXT NOT NULL,
+  score        INTEGER NOT NULL,
+  verdict      TEXT NOT NULL CHECK (verdict IN ('block','uncertain','pass','visit')),
+  matched_json TEXT NOT NULL,
+  computed_at  TEXT NOT NULL,
+  PRIMARY KEY (uid, rule_version)
+);
+
+CREATE TABLE IF NOT EXISTS manual_overrides (
+  uid          INTEGER PRIMARY KEY REFERENCES accounts(uid),
+  decision     TEXT NOT NULL CHECK (decision IN ('block','allow')),
+  reason       TEXT NOT NULL,
+  actor        TEXT NOT NULL,
+  issue_number INTEGER,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  run_id       TEXT PRIMARY KEY,
+  started_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  mode         TEXT NOT NULL CHECK (mode IN ('anonymous','cookie')),
+  status       TEXT NOT NULL,
+  rule_version TEXT NOT NULL,
+  summary_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS video_runs (
+  run_id        TEXT NOT NULL REFERENCES runs(run_id),
+  bvid          TEXT NOT NULL REFERENCES videos(bvid),
+  status        TEXT NOT NULL,
+  sampling_json TEXT NOT NULL DEFAULT '{}',
+  cursor_json   TEXT,
+  error_code    TEXT,
+  PRIMARY KEY (run_id, bvid)
+);

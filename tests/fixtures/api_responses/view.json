@@ -1,0 +1,28 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "aid": 234567890,
+    "bvid": "BV1FAKE0000",
+    "title": "【测试】假视频，仅用于单元测试",
+    "tname": "测试分区",
+    "pic": "http://i0.hdslb.com/bfs/archive/test.jpg",
+    "owner": {
+      "mid": 999,
+      "name": "测试UP主",
+      "face": "http://i0.hdslb.com/bfs/face/up.jpg"
+    },
+    "duration": 300,
+    "stat": {
+      "aid": 234567890,
+      "view": 1234,
+      "danmaku": 12,
+      "reply": 5,
+      "favorite": 100,
+      "coin": 10,
+      "share": 5,
+      "like": 200
+    }
+  }
+}

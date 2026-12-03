@@ -1,0 +1,68 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "page": {"num": 1, "size": 20, "count": 2, "acount": 2},
+    "replies": [
+      {
+        "rpid": 310000001,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2101,
+        "root": 300000001,
+        "parent": 300000001,
+        "dialog": 300000001,
+        "like": 1,
+        "member": {
+          "mid": "2101",
+          "uname": "测试回复者一",
+          "sex": "保密",
+          "sign": "回复签名一",
+          "avatar": "http://i0.hdslb.com/bfs/face/b1.jpg",
+          "level_info": {
+            "current_level": 3,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "楼中楼回复一", "plat": 1, "device": "phone"},
+        "ctime": 1700000201,
+        "like": 1,
+        "rcount": 0
+      },
+      {
+        "rpid": 310000002,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2102,
+        "root": 300000001,
+        "parent": 300000001,
+        "dialog": 300000001,
+        "like": 0,
+        "member": {
+          "mid": "2102",
+          "uname": "测试回复者二",
+          "sex": "保密",
+          "sign": "",
+          "avatar": "http://i0.hdslb.com/bfs/face/b2.jpg",
+          "level_info": {
+            "current_level": 1,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "楼中楼回复二", "plat": 2, "device": "pad"},
+        "ctime": 1700000202,
+        "like": 0,
+        "rcount": 0
+      }
+    ]
+  }
+}

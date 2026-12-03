@@ -1,0 +1,49 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "cursor": {
+      "is_begin": false,
+      "is_end": true,
+      "mode": 3,
+      "all_count": 5,
+      "support_mode": [2, 3],
+      "pagination_reply": {
+        "next_offset": ""
+      }
+    },
+    "replies": [
+      {
+        "rpid": 300000005,
+        "oid": 234567890,
+        "type": 1,
+        "mid": 2005,
+        "root": 0,
+        "parent": 0,
+        "dialog": 0,
+        "like": 2,
+        "member": {
+          "mid": "2005",
+          "uname": "测试用户丁",
+          "sex": "保密",
+          "sign": "签名丁",
+          "avatar": "http://i0.hdslb.com/bfs/face/a5.jpg",
+          "level_info": {
+            "current_level": 3,
+            "current_min": 0,
+            "current_exp": 0,
+            "next_exp": 0
+          },
+          "rank": "10000",
+          "official_verify": {"type": -1, "desc": "", "role": 0, "title": "", "url": ""}
+        },
+        "content": {"message": "第四条测试评论", "plat": 1, "device": "phone"},
+        "ctime": 1700000105,
+        "like": 2,
+        "rcount": 1
+      }
+    ],
+    "top_replies": null
+  }
+}

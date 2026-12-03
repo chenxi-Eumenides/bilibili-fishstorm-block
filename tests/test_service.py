@@ -1,0 +1,106 @@
+"""编排层与注册表的集成测试（不联网）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from biliblock import repository as repo
+from biliblock.collector.bilibili import BilibiliCollector  # noqa: F401  触发注册
+from biliblock.db import connect
+from biliblock.domain import AccountRecord, CommentRecord, VideoCollection
+from biliblock.exporters import format_piliplus  # noqa: F401  触发注册
+from biliblock.registry import collector_names, exporter_names, scorer_names
+from biliblock.rules import load_rules
+from biliblock.scorers import RuleScorer
+from biliblock.service import collect_videos, export_all, score_accounts
+
+
+class FakeCollector:
+    name = "fake"
+
+    def __init__(self, payload: dict[str, VideoCollection]) -> None:
+        self.payload = payload
+
+    def collect(self, bvid: str) -> VideoCollection:
+        return self.payload[bvid]
+
+
+def _collection(bvid: str) -> VideoCollection:
+    collection = VideoCollection(bvid=bvid, aid=1, reached_end=True, stop_reason="main_end")
+    collection.accounts = {
+        1001: AccountRecord(uid=1001, name="肥鱼本鱼", level=2),
+        1002: AccountRecord(uid=1002, name="普通用户", level=6),
+    }
+    collection.comments = [
+        CommentRecord(comment_id="c1", uid=1001, bvid=bvid, text="「这话不对」", is_root=True),
+        CommentRecord(comment_id="c2", uid=1002, bvid=bvid, text="路过看看", is_root=True),
+    ]
+    collection.main_pages = 1
+    collection.main_comments = 2
+    collection.requests = 1
+    return collection
+
+
+def test_registry_has_builtins() -> None:
+    assert "bilibili" in collector_names()
+    assert "rules" in scorer_names()
+    assert {"piliplus", "csv", "canonical"} <= set(exporter_names())
+
+
+def test_end_to_end_service(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    collector = FakeCollector({"BV1test": _collection("BV1test")})
+
+    repo.start_run(conn, run_id="r1", mode="anonymous", rule_version=ruleset.version)
+    results = collect_videos(conn, run_id="r1", collector=collector, bvids=["BV1test"])
+    assert results[0]["status"] == "complete"
+    assert results[0]["accounts"] == 2
+
+    scored = score_accounts(conn, scorer=RuleScorer(ruleset))
+    assert scored["counts"]["block"] == 1
+    assert scored["counts"]["pass"] == 1
+
+    outdir = tmp_path / "dist"
+    exported = export_all(
+        conn, rule_version=ruleset.version, outdir=outdir, formats=["piliplus", "csv", "canonical"]
+    )
+    assert exported["selected"] == 1
+    data = json.loads((outdir / "piliplus-blackMids.json").read_text())
+    assert data == [1001]
+    assert (outdir / "uids.csv").exists()
+    canonical = json.loads((outdir / "canonical.json").read_text())
+    assert canonical["accounts"][0]["uid"] == 1001
+    assert canonical["rule_version"] == ruleset.version
+
+
+def test_uncertain_not_exported_by_default(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    # 昵称 +3、等级 +5 = 8 分，且带签名走 full 判定 → uncertain
+    collection = VideoCollection(bvid="BV2", aid=2, reached_end=True)
+    collection.accounts = {2001: AccountRecord(uid=2001, name="大鲸", level=3, signature="签名")}
+    collection.comments = [
+        CommentRecord(comment_id="c9", uid=2001, bvid="BV2", text="看不懂", is_root=True)
+    ]
+    repo.start_run(conn, run_id="r2", mode="anonymous", rule_version=ruleset.version)
+    collect_videos(conn, run_id="r2", collector=FakeCollector({"BV2": collection}), bvids=["BV2"])
+    scored = score_accounts(conn, scorer=RuleScorer(ruleset))
+    assert scored["counts"]["uncertain"] == 1
+
+    outdir = tmp_path / "dist"
+    exported = export_all(conn, rule_version=ruleset.version, outdir=outdir, formats=["piliplus"])
+    assert exported["selected"] == 0
+    assert json.loads((outdir / "piliplus-blackMids.json").read_text()) == []
+
+
+def test_repeated_collection_is_idempotent(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    collector = FakeCollector({"BV3": _collection("BV3")})
+    repo.start_run(conn, run_id="r3", mode="anonymous", rule_version=ruleset.version)
+    first = collect_videos(conn, run_id="r3", collector=collector, bvids=["BV3"])
+    second = collect_videos(conn, run_id="r3", collector=collector, bvids=["BV3"])
+    assert first[0]["new_comments"] == 2
+    assert second[0]["new_comments"] == 0

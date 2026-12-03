@@ -111,7 +111,8 @@ def test_test_only_for_level(tmp_path: Path) -> None:
 
 
 def test_threshold_order_violation(tmp_path: Path) -> None:
-    p = _write(tmp_path, VALID_TEMPLATE.replace("confirm: 10, suspect: 7",
-                                                "confirm: 5, suspect: 7"))
+    p = _write(
+        tmp_path, VALID_TEMPLATE.replace("confirm: 10, suspect: 7", "confirm: 5, suspect: 7")
+    )
     with pytest.raises(ValueError, match="confirm"):
         load_rules(p)

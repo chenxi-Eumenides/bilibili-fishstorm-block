@@ -78,13 +78,13 @@ def score(account: dict, ruleset: RuleSet) -> tuple[int, list[dict]]:
             matched.extend({"id": i, "weight": weights[i]} for i in ids)
         elif field == "dynamic":
             # 只看前 dynamic_limit 条动态，同规则只计一次
-            hit: list[str] = []
+            hit_ids: list[str] = []
             for d in (account.get("dynamics") or [])[: ruleset.dynamic_limit]:
                 for r in field_rules:
-                    if _hit(r, d) and r.id not in hit:
+                    if _hit(r, d) and r.id not in hit_ids:
                         total += r.weight
-                        hit.append(r.id)
-            matched.extend({"id": i, "weight": weights[i]} for i in hit)
+                        hit_ids.append(r.id)
+            matched.extend({"id": i, "weight": weights[i]} for i in hit_ids)
         else:
             for r in field_rules:
                 if _hit(r, account.get(field)):

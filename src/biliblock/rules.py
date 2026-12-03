@@ -89,8 +89,7 @@ def _parse_rule(raw: object, fields: tuple[str, ...], index: int) -> Rule:
         op = test.get("op")
         value = test.get("value")
         if op not in _ALLOWED_TEST_OPS:
-            raise ValueError(
-                f"{ctx}: test.op 只允许 {_ALLOWED_TEST_OPS}，实际为 {op!r}")
+            raise ValueError(f"{ctx}: test.op 只允许 {_ALLOWED_TEST_OPS}，实际为 {op!r}")
         if field != _TEST_ONLY_FIELD:
             raise ValueError(f"{ctx}: test 只允许用于 {_TEST_ONLY_FIELD} 字段，实际为 {field!r}")
         if isinstance(value, bool) or not isinstance(value, int):
@@ -126,8 +125,7 @@ def load_rules(path: str | Path = "config/rules.yaml") -> RuleSet:
 
     # ---- 字段顺序（决定计分顺序，需与旧脚本 FIELD_ORDER 一致）----
     fields_raw = _require(data, "fields", str(p))
-    if (isinstance(fields_raw, list)
-            and all(isinstance(x, str) and x for x in fields_raw)):
+    if isinstance(fields_raw, list) and all(isinstance(x, str) and x for x in fields_raw):
         fields = tuple(fields_raw)
     else:
         raise ValueError(f"{p}: fields 必须是非空字符串列表")

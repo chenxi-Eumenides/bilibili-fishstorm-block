@@ -7,7 +7,7 @@ PiliPlus 的「批量拉黑导入」接受一个 UTF-8 JSON 文件，
 from __future__ import annotations
 
 import json
-from typing import Iterable
+from collections.abc import Iterable
 
 
 def format_piliplus(uids: Iterable[int]) -> bytes:

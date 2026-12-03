@@ -1,0 +1,33 @@
+# 采集风控策略
+# 默认值保守：宁可慢、宁可少，也不触发 B 站风控。
+
+# 两次请求之间的最小间隔（秒）。命令行 --sleep 只能调大，不能调小。
+min_interval_seconds: 1.5
+
+# 单次运行的请求总数上限，超出立即停止并保留已采集数据。
+max_requests_per_run: 2000
+
+# 单个视频的页数上限。
+max_main_pages_per_video: 40
+max_reply_pages_per_root: 40
+
+# 收到这些业务码立即停止当前批次，不重试。
+stop_codes: [-352, -412, -799]
+
+# 普通网络错误的有限重试（风控码不在此列）。
+retry:
+  max_attempts: 2
+  backoff_seconds: 3.0
+  retry_on_status: [429, 500, 502, 503, 504]
+
+# 采样报告里额外记录的字段（便于事后审计）。
+report_fields:
+  - auth_mode
+  - main_pages
+  - main_comments
+  - reply_pages
+  - reply_comments
+  - reached_end
+  - stop_reason
+  - requests
+  - duration_seconds
