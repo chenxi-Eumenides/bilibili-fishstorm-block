@@ -143,6 +143,14 @@ CREATE TABLE videos (
   updated_at      TEXT NOT NULL
 );
 
+-- 一个 Issue 可提交多个视频（videos.issue_number 仅历史兼容）
+CREATE TABLE issue_videos (
+  issue_number INTEGER NOT NULL,
+  bvid         TEXT NOT NULL REFERENCES videos(bvid),
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (issue_number, bvid)
+);
+
 -- 账号最新公开属性（只保留评分需要的最小字段）
 CREATE TABLE accounts (
   uid              INTEGER PRIMARY KEY CHECK (uid > 0),

@@ -1,4 +1,4 @@
--- biliblock SQLite schema v3
+-- biliblock SQLite schema v4
 -- 幂等：所有写入使用 INSERT ... ON CONFLICT DO UPDATE / DO NOTHING。
 -- v2 起 videos 表新增 source / last_checked_at / check_count 三列，
 -- 旧库升级由 db.connect() 里的 ALTER TABLE 迁移处理（见 db.py）。
@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS videos (
 
 -- 到期检查查询（list_due_videos）走该索引
 CREATE INDEX IF NOT EXISTS videos_last_checked_idx ON videos(last_checked_at);
+
+-- 一个 Issue 可以提交多个视频；videos.issue_number 仅保留历史兼容
+CREATE TABLE IF NOT EXISTS issue_videos (
+  issue_number INTEGER NOT NULL,
+  bvid         TEXT NOT NULL REFERENCES videos(bvid),
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (issue_number, bvid)
+);
+CREATE INDEX IF NOT EXISTS issue_videos_bvid_idx ON issue_videos(bvid);
 
 CREATE TABLE IF NOT EXISTS accounts (
   uid              INTEGER PRIMARY KEY CHECK (uid > 0),

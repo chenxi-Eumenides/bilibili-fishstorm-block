@@ -130,6 +130,28 @@ def update_video_status(
     conn.commit()
 
 
+def link_issue_video(
+    conn: sqlite3.Connection, *, issue_number: int, bvid: str, at: str | None = None
+) -> None:
+    """把视频关联到 Issue（多对多，重复调用幂等）。"""
+    conn.execute(
+        "INSERT OR IGNORE INTO issue_videos (issue_number, bvid, created_at) VALUES (?, ?, ?)",
+        (issue_number, bvid, at or utcnow()),
+    )
+    conn.commit()
+
+
+def issues_for_bvid(conn: sqlite3.Connection, bvid: str) -> list[int]:
+    """返回关联到该视频的 Issue 号（升序）。"""
+    return [
+        int(row[0])
+        for row in conn.execute(
+            "SELECT issue_number FROM issue_videos WHERE bvid = ? ORDER BY issue_number",
+            (bvid,),
+        )
+    ]
+
+
 def get_video(conn: sqlite3.Connection, bvid: str) -> dict | None:
     """按 bvid 取视频行，不存在返回 None。"""
     row = conn.execute("SELECT * FROM videos WHERE bvid = ?", (bvid,)).fetchone()

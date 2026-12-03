@@ -74,5 +74,13 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     _migrate_videos(conn)
     _migrate_table(conn, "appeals", _APPEALS_MIGRATIONS)
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    # 旧库兼容：把 videos.issue_number 回填到 issue_videos 映射表
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO issue_videos (issue_number, bvid, created_at)
+        SELECT issue_number, bvid, COALESCE(requested_at, updated_at)
+        FROM videos WHERE issue_number IS NOT NULL
+        """
+    )
     conn.commit()
     return conn

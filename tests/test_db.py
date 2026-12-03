@@ -24,7 +24,9 @@ from biliblock.repository import (
     finish_run,
     get_video,
     is_due,
+    issues_for_bvid,
     latest_cursor,
+    link_issue_video,
     list_due_videos,
     list_resumable_videos,
     list_verdicts,
@@ -1079,3 +1081,15 @@ def test_archived_uid_stays_blocked_even_if_rescored_pass(conn: sqlite3.Connecti
 
     rows = {r["uid"]: r for r in export_rows(conn, RULE_VERSION)}
     assert rows[9]["verdict"] == "block"
+
+
+def test_issue_video_many_to_many(conn: sqlite3.Connection) -> None:
+    upsert_video(conn, bvid="BV1a", source="issue")
+    upsert_video(conn, bvid="BV1b", source="issue")
+    link_issue_video(conn, issue_number=42, bvid="BV1a")
+    link_issue_video(conn, issue_number=42, bvid="BV1b")
+    link_issue_video(conn, issue_number=42, bvid="BV1a")  # 幂等
+
+    assert issues_for_bvid(conn, "BV1a") == [42]
+    assert issues_for_bvid(conn, "BV1b") == [42]
+    assert conn.execute("SELECT COUNT(*) FROM issue_videos").fetchone()[0] == 2

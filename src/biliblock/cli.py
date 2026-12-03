@@ -336,14 +336,12 @@ def cmd_enqueue(args) -> int:
             continue
         existing = repo.get_video(conn, bvid)
         if existing is not None:
-            # 已存在（例如热门先入队）：把首个 Issue 绑定到该视频，完成后仍能回评
+            # 已存在（例如热门先入队）：仍绑定 Issue，完成后回评；不重复入队
             linked = False
-            if (
-                args.issue_number
-                and existing.get("issue_number") is None
-                and existing["status"] != "complete"
-            ):
-                repo.upsert_video(conn, bvid=bvid, issue_number=args.issue_number)
+            if args.issue_number and existing["status"] != "complete":
+                repo.link_issue_video(
+                    conn, issue_number=args.issue_number, bvid=bvid
+                )
                 linked = True
             rejected.append({
                 "bvid": bvid,
@@ -360,9 +358,10 @@ def cmd_enqueue(args) -> int:
             bvid=bvid,
             source=args.source,
             requested_by=args.requested_by,
-            issue_number=args.issue_number,
             status="queued",
         )
+        if args.issue_number:
+            repo.link_issue_video(conn, issue_number=args.issue_number, bvid=bvid)
         accepted.append({"bvid": bvid})
         used += 1
     result = {
@@ -457,7 +456,12 @@ def cmd_daily(args) -> int:
     summary["new_comments"] = sum(r.get("new_comments", 0) for r in results)
     for result in results:
         video = repo.get_video(conn, result["bvid"])
-        if not video or not video.get("issue_number"):
+        if not video:
+            continue
+        issues = repo.issues_for_bvid(conn, result["bvid"])
+        if not issues and video.get("issue_number"):
+            issues = [int(video["issue_number"])]
+        if not issues:
             continue
         # 避免 partial 视频每天续跑时重复刷屏：首次处理与最终完成/失败才回评
         status = result["status"]
@@ -465,17 +469,18 @@ def cmd_daily(args) -> int:
         if status not in ("complete", "failed") and check_count > 1:
             continue
         totals = repo.video_stats(conn, result["bvid"])
-        summary["issue_updates"].append({
-            "issue_number": video["issue_number"],
-            "bvid": result["bvid"],
-            "status": status,
-            "accounts": result.get("accounts", 0),
-            "video_accounts": totals["accounts"],
-            "video_comments": totals["comments"],
-            "new_accounts": result.get("new_accounts", 0),
-            "new_comments": result.get("new_comments", 0),
-            "stop_reason": result.get("sampling", {}).get("stop_reason", ""),
-        })
+        for issue_number in issues:
+            summary["issue_updates"].append({
+                "issue_number": issue_number,
+                "bvid": result["bvid"],
+                "status": status,
+                "accounts": result.get("accounts", 0),
+                "video_accounts": totals["accounts"],
+                "video_comments": totals["comments"],
+                "new_accounts": result.get("new_accounts", 0),
+                "new_comments": result.get("new_comments", 0),
+                "stop_reason": result.get("sampling", {}).get("stop_reason", ""),
+            })
 
     # 3. 评分后裁剪：普通账号删除，block 只保留 180 天内数据
     summary["score"] = score_accounts(conn, scorer=RuleScorer(ruleset))
