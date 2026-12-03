@@ -15,7 +15,10 @@ concurrency:
 
 jobs:
   enqueue:
-    if: contains(github.event.issue.labels.*.name, 'video-request')
+    # 标签可能尚未创建，标题前缀作为兜底，保证 Issue Form 提交仍能触发
+    if: >-
+      contains(github.event.issue.labels.*.name, 'video-request') ||
+      startsWith(github.event.issue.title, '[视频]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
