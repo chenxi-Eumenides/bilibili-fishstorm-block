@@ -430,10 +430,15 @@ def cmd_daily(args) -> int:
         video = repo.get_video(conn, result["bvid"])
         if not video or not video.get("issue_number"):
             continue
+        # 避免 partial 视频每天续跑时重复刷屏：首次处理与最终完成/失败才回评
+        status = result["status"]
+        check_count = int(video.get("check_count") or 0)
+        if status not in ("complete", "failed") and check_count > 1:
+            continue
         summary["issue_updates"].append({
             "issue_number": video["issue_number"],
             "bvid": result["bvid"],
-            "status": result["status"],
+            "status": status,
             "accounts": result.get("accounts", 0),
             "new_accounts": result.get("new_accounts", 0),
             "new_comments": result.get("new_comments", 0),
