@@ -1,4 +1,4 @@
-name: 申诉
+name: 账号申诉
 description: 提交一个被误判的 UID，立即从当前名单移除；累计 3 次后永久排除
 title: "[申诉] "
 labels: ["appeal"]
