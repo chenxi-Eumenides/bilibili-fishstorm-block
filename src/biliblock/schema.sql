@@ -1,7 +1,9 @@
--- biliblock SQLite schema v2
+-- biliblock SQLite schema v3
 -- 幂等：所有写入使用 INSERT ... ON CONFLICT DO UPDATE / DO NOTHING。
 -- v2 起 videos 表新增 source / last_checked_at / check_count 三列，
 -- 旧库升级由 db.connect() 里的 ALTER TABLE 迁移处理（见 db.py）。
+-- v3 新增 blocked_uids（超保留期 block 账号的 UID 档案）：
+-- 建表语句幂等，旧库由 connect() 应用 schema.sql 时直接补建，无需列迁移。
 
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -79,6 +81,13 @@ CREATE TABLE IF NOT EXISTS manual_overrides (
   issue_number INTEGER,
   created_at   TEXT NOT NULL,
   expires_at   TEXT
+);
+
+-- block 账号 UID 档案：账号超过保留期（默认 180 天）未出现后，
+-- 资料/评论/观察/判定全部裁掉，只在这里留一个 UID 继续参与导出。
+-- 刻意不带 accounts 外键：归档账号的 accounts 行可能已一并删除。
+CREATE TABLE IF NOT EXISTS blocked_uids (
+  uid INTEGER PRIMARY KEY
 );
 
 -- 申诉记录：不参与评分，只在导出时过滤。

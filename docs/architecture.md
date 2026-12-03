@@ -212,6 +212,11 @@ CREATE TABLE appeals (
   pending   INTEGER NOT NULL DEFAULT 0   -- 下一次每日导出时移出，导出后清零
 );
 
+-- 超过 180 天的历史屏蔽 UID（只保留 UID）
+CREATE TABLE blocked_uids (
+  uid INTEGER PRIMARY KEY
+);
+
 -- 运行记录
 CREATE TABLE runs (
   run_id       TEXT PRIMARY KEY,
@@ -256,9 +261,9 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 ### 请求策略
 
 - 单 worker 顺序请求，全局间隔 1.0s ± 0.3s（`config/risk.yaml`，命令行不能调小）。
-- 每个视频设页数上限（默认主评论 40 页、楼中楼 40 页），每次运行设总请求预算。
+- 单视频采样上限：主评论 40 条（2 页）、每楼 200 条（10 页）、总回复 2000 条；连续 10 条无回复主评论提前停止。
 - 普通网络错误按 `risk.yaml` 的 `retry` 有限退避；`-352` / `-412` / `-799` **立即停止**当前批次并记录，不做同次重试。
-- 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。达到单视频累计页上限（默认 1 页）视为采样完成，不再续跑，避免 partial 堆积。
+- 断点续跑：`partial` 视频读取 `video_runs.cursor_json`，从上次主评论 offset / 楼中楼 pn 继续；每页 checkpoint 落库。达到采样上限视为完成，不再续跑。
 - 新鲜度窗口：`videos.last_checked_at` + `--min-interval-hours`，窗口内跳过，避免重复抓取。
 - 日志只输出 bvid、页数、条数、耗时、错误码，禁止输出 Cookie、原始响应、评论文本。
 
@@ -266,7 +271,7 @@ CLI 与 CI 默认匿名；Cookie 仅作维护者手动兜底，不是必需项�
 
 `discover --source popular` 只登记、不采集：
 
-1. `fetch_popular` 取热门第 1 页（50 条，`ps` 上限 50，`no_more` 停止）；
+1. `fetch_popular` 取热门第 1 页（20 条，`ps` 上限 50，`no_more` 停止）；
 2. `videos` 表按 bvid 幂等 upsert，`source='popular'`；
 3. `run --queued` 按 `last_checked_at` 取到期视频（NULL 优先，最久未查优先）；
 4. `--min-interval-hours` 默认取 `risk.yaml` 的 `freshness_hours`（48 小时），窗口内直接跳过；

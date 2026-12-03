@@ -65,7 +65,26 @@ def resolve_aid(client: JsonClient, bvid: str) -> int:
 
 def _new_cursor() -> dict:
     """新建空游标。"""
-    return {"main_done": False, "main_offset": "", "main_pages_total": 0, "roots": []}
+    return {
+        "main_done": False,
+        "main_offset": "",
+        "main_pages_total": 0,
+        "main_comments_total": 0,
+        "reply_comments_total": 0,
+        "empty_streak": 0,
+        "roots": [],
+    }
+
+
+def _norm_count(value: object) -> int:
+    """把游标中的计数字段规范化为非负整数；缺失/类型不对/负数一律补 0。
+
+    用于兼容旧版游标：旧游标没有 main_comments_total / reply_comments_total /
+    empty_streak 字段，补 0 后从当前值重新累计，不视为损坏。
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
 
 
 def _normalize_cursor(raw: dict | None) -> dict:
@@ -73,8 +92,13 @@ def _normalize_cursor(raw: dict | None) -> dict:
 
     合法游标结构：
         {"main_done": bool, "main_offset": str, "main_pages_total": int >= 0,
+         "main_comments_total": int >= 0, "reply_comments_total": int >= 0,
+         "empty_streak": int >= 0,
          "roots": [{"rpid": str, "next_pn": int >= 1, "count": int|None,
                     "pages_done": int >= 0}, ...]}
+
+    采样计数字段（main_comments_total / reply_comments_total / empty_streak）
+    缺失或非法时补 0（兼容旧游标），不触发整体回退。
     """
     if not isinstance(raw, dict):
         return _new_cursor()
@@ -114,6 +138,9 @@ def _normalize_cursor(raw: dict | None) -> dict:
         "main_done": main_done,
         "main_offset": "" if main_done else main_offset,
         "main_pages_total": pages_total,
+        "main_comments_total": _norm_count(raw.get("main_comments_total")),
+        "reply_comments_total": _norm_count(raw.get("reply_comments_total")),
+        "empty_streak": _norm_count(raw.get("empty_streak")),
         "roots": roots,
     }
 
@@ -267,6 +294,9 @@ def collect_video(
     max_main_pages: int = 40,
     max_reply_pages: int = 40,
     max_total_main_pages: int | None = None,
+    max_main_comments: int | None = None,
+    max_total_replies: int | None = None,
+    max_consecutive_empty_roots: int | None = None,
     sleep: float = 1.5,
     include_replies: bool = True,
     mode: int = 3,
@@ -279,6 +309,11 @@ def collect_video(
     游标语义（跨运行由调用方持久化）：
     - main_offset：下一页主评论要用的 offset；主评论未完成（main_done=False）时有效；
     - main_pages_total：主评论已抓页数，跨运行累计；
+    - main_comments_total：已计入的主评论总数，跨运行累计（用于条数采样上限）；
+    - reply_comments_total：已实际抓到的楼中楼回复总数，跨运行累计
+      （用于单视频总回复采样上限；空页不加）；
+    - empty_streak：连续「无回复」主评论计数，按 API 顺序扫描、跨页/跨运行累计；
+      遇到 reply_count > 0 的主评论即清零（用于提前停止规则）；
     - roots：尚未翻完的楼中楼根评论，每翻完一页 next_pn += 1、pages_done += 1；
       翻完（空页 / pages_done >= max_reply_pages / 取满 count 条）后从列表移除；
       main_done=True 时 main_offset 置 ""。
@@ -286,6 +321,7 @@ def collect_video(
     参数约定：
     - cursor=None 新建空游标；传入游标则从中继续，不重抓已完成的主评论页；
       损坏游标（非 dict / 字段类型不对）安全回退为新建游标；
+      旧游标缺少采样计数字段时补 0，不影响既有翻页进度；
     - 每完成一页（主评论或楼中楼）调用 checkpoint(deepcopy(cursor)) 供调用方落库；
       checkpoint 抛出的异常向上传播（不被当作采集错误吞掉）；
     - max_main_pages 是本次调用新增主评论页数上限，达到时 stop_reason="page_limit"，
@@ -293,8 +329,21 @@ def collect_video(
     - max_total_main_pages 是单视频累计主评论页上限；达到后主评论视为采样完成
       （stop_reason="sample_limit"），只继续处理已有楼中楼，不再续跑主评论；
       用于防止每日 1 页导致 partial 无限累积；None 表示不限制；
+    - max_main_comments 是单视频累计主评论条数上限：主评论页解析后按剩余条数
+      截断（只保留剩余条数再入库），达到后主评论视为采样完成
+      （stop_reason="sample_limit"），不再请求后续主评论页；None 表示不限制；
     - max_reply_pages 是每个根评论累计（跨运行）的楼中楼页数上限；
-    - 主评论完成（main_done）且 roots 为空（或 include_replies=False）时 reached_end=True；
+    - max_total_replies 是单视频累计楼中楼回复条数上限：每抓一页按本页条数累计
+      （空页不加），达到后清空剩余 roots、本轮直接结束（不再请求），
+      stop_reason="sample_limit"；None 表示不限制；
+    - max_consecutive_empty_roots 是连续「无回复」主评论的提前停止阈值：
+      按 API 热度序逐条扫描，reply_count > 0 清零、否则加一；达到阈值后
+      停止请求后续主评论页（stop_reason="sample_limit"），
+      已登记的有回复楼中楼仍继续处理；None 表示不限制；
+    - 达到任一采样上限（max_total_main_pages / max_main_comments /
+      max_total_replies / max_consecutive_empty_roots）均视为「采样完成」；
+      主评论完成（main_done）且 roots 为空（或 include_replies=False）时
+      reached_end=True —— 即采样上限达标并处理完已登记楼中楼后状态为 complete；
       若游标已全部完成，直接返回空 collection，不发任何请求。
 
     停止与错误：
@@ -353,16 +402,47 @@ def collect_video(
                 cur["main_offset"] = ""
                 collection.stop_reason = "sample_limit"
                 break
+            if (
+                max_main_comments is not None
+                and cur["main_comments_total"] >= max_main_comments
+            ):
+                # 续跑前已达主评论条数上限：视为采样完成，不再请求
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+                collection.stop_reason = "sample_limit"
+                break
+            if (
+                max_consecutive_empty_roots is not None
+                and cur["empty_streak"] >= max_consecutive_empty_roots
+            ):
+                # 续跑时连续无回复计数已达阈值：不再请求主评论
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+                collection.stop_reason = "sample_limit"
+                break
             if pages_this_run >= max_main_pages:
                 collection.stop_reason = "page_limit"
                 break
             page = fetch_main_page(
                 client, aid=aid, bvid=bvid, offset=cur["main_offset"], mode=mode
             )
+            # 按剩余条数上限截断本页主评论（只保留剩余条数，账号同步裁剪）；
+            # 被截掉的评论不入库、也不登记楼中楼
+            if max_main_comments is not None:
+                remaining = max_main_comments - cur["main_comments_total"]
+                if remaining < len(page.comments):
+                    kept = page.comments[: max(remaining, 0)]
+                    page.accounts = {
+                        c.uid: page.accounts[c.uid]
+                        for c in kept
+                        if c.uid in page.accounts
+                    }
+                    page.comments = kept
             collection.add_page(page)
             collection.main_pages += 1
             collection.main_comments += len(page.comments)
             cur["main_pages_total"] += 1
+            cur["main_comments_total"] += len(page.comments)
             pages_this_run += 1
             if include_replies:
                 # 登记本页新增的、带楼中楼的根评论（跳过游标中已存在的 rpid）
@@ -382,9 +462,35 @@ def collect_video(
                             }
                         )
                         known.add(c.comment_id)
-            # 游标推进：is_end 或无下一偏移即主评论彻底完成；
-            # 空页但存在下一偏移时只推进偏移并停止本轮，续跑从下一偏移继续
-            if page.is_end or page.next_offset is None:
+            # 按 API 顺序扫描本页主评论，维护连续无回复计数（跨页/跨运行累计）
+            for c in page.comments:
+                if (c.reply_count or 0) > 0:
+                    cur["empty_streak"] = 0
+                else:
+                    cur["empty_streak"] += 1
+            if (
+                max_main_comments is not None
+                and cur["main_comments_total"] >= max_main_comments
+            ):
+                # 本页计入后达到条数上限：主评论视为采样完成，停止请求
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+                if not collection.stop_reason:
+                    collection.stop_reason = "sample_limit"
+            if (
+                max_consecutive_empty_roots is not None
+                and cur["empty_streak"] >= max_consecutive_empty_roots
+            ):
+                # 连续无回复主评论达到阈值：停止请求后续主评论页，
+                # 已登记的有回复楼中楼仍会继续处理
+                cur["main_done"] = True
+                cur["main_offset"] = ""
+                if not collection.stop_reason:
+                    collection.stop_reason = "sample_limit"
+            # 游标推进：is_end 或无下一偏移即主评论彻底完成；本页已因采样上限
+            # 置 main_done 时保持 offset 为空（不推进）；空页但存在下一偏移时
+            # 只推进偏移并停止本轮，续跑从下一偏移继续
+            if cur["main_done"] or page.is_end or page.next_offset is None:
                 cur["main_done"] = True
                 cur["main_offset"] = ""
             else:
@@ -418,16 +524,31 @@ def collect_video(
                     collection.add_page(page)
                     collection.reply_pages += 1
                     collection.reply_comments += len(page.comments)
+                    # 累计本视频实际抓到的楼中楼回复总数（空页自然加 0）
+                    cur["reply_comments_total"] += len(page.comments)
                     root["pages_done"] += 1
                     root["next_pn"] = pn + 1
                     if page.all_count is not None:
                         root["count"] = page.all_count
-                    # 空页，或累计页数/总条数已达上限，即完成当前楼中楼
-                    finished = not page.comments or _root_finished(
-                        root, max_reply_pages
-                    )
-                    if finished:
-                        cur["roots"].pop(0)
+                    if (
+                        max_total_replies is not None
+                        and cur["reply_comments_total"] >= max_total_replies
+                    ):
+                        # 达到单视频总回复上限：清空剩余 roots（含当前根评论），
+                        # 主评论也视为完成，本轮结束、不再发起任何请求
+                        cur["roots"].clear()
+                        cur["main_done"] = True
+                        cur["main_offset"] = ""
+                        if not collection.stop_reason:
+                            collection.stop_reason = "sample_limit"
+                        finished = True
+                    else:
+                        # 空页，或累计页数/总条数已达上限，即完成当前楼中楼
+                        finished = not page.comments or _root_finished(
+                            root, max_reply_pages
+                        )
+                        if finished:
+                            cur["roots"].pop(0)
                     save()
                     notify(f"reply {root_rpid} p{pn}: {len(page.comments)}")
                     if finished:

@@ -74,6 +74,11 @@ def _make_collector(args, policy=None):
         cookie=cookie,
         max_main_pages=args.max_main_pages,
         max_reply_pages=args.max_reply_pages,
+        max_main_comments=args.max_main_comments or policy.max_main_comments,
+        max_total_replies=args.max_total_replies or policy.max_total_replies,
+        max_consecutive_empty_roots=(
+            args.max_consecutive_empty_roots or policy.max_consecutive_empty_roots
+        ),
         include_replies=not args.no_replies,
         mode=args.mode,
         policy=policy,
@@ -383,7 +388,7 @@ def cmd_daily(args) -> int:
     if not args.skip_discover:
         with GuardedClient(BiliClient(), policy) as client:
             videos = fetch_popular(
-                client, max_pages=args.popular_pages, ps=50, sleep=0.0,
+                client, max_pages=args.popular_pages, ps=20, sleep=0.0,
                 progress=lambda text: print(f"  {text}", file=sys.stderr),
             )
         discovered = register_discovered(conn, videos, source="popular")
@@ -472,8 +477,11 @@ def cmd_daily(args) -> int:
             "stop_reason": result.get("sampling", {}).get("stop_reason", ""),
         })
 
-    # 3. 评分 + 导出（7~9 分默认不导出）
+    # 3. 评分后裁剪：普通账号删除，block 只保留 180 天内数据
     summary["score"] = score_accounts(conn, scorer=RuleScorer(ruleset))
+    summary["pruned"] = repo.prune_data(
+        conn, rule_version=ruleset.version, retention_days=policy.retention_days
+    )
     formats = [x.strip() for x in args.formats.split(",") if x.strip()]
     summary["export"] = export_all(
         conn, rule_version=ruleset.version, outdir=args.outdir,
@@ -505,7 +513,12 @@ def _add_collector_opts(p: argparse.ArgumentParser) -> None:
         "--max-total-main-pages",
         type=int,
         default=None,
-        help="单视频累计主评论页上限；默认取 risk.yaml（1 页即采样完成）",
+        help="单视频累计主评论页上限；默认取 risk.yaml",
+    )
+    p.add_argument("--max-main-comments", type=int, default=None, help="默认取 risk.yaml")
+    p.add_argument("--max-total-replies", type=int, default=None, help="默认取 risk.yaml")
+    p.add_argument(
+        "--max-consecutive-empty-roots", type=int, default=None, help="默认取 risk.yaml"
     )
     p.add_argument("--no-replies", action="store_true", help="不抓楼中楼")
     p.add_argument("--mode", type=int, default=3, choices=(2, 3), help="2=时间序 3=热度序")
@@ -544,7 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("discover", help="发现热门视频并入队（只登记，不采集）")
     p.add_argument("--source", default="popular", help="发现源，当前支持 popular")
     p.add_argument("--max-pages", type=int, default=1, help="最多翻几页（默认 1 页 = 50 条）")
-    p.add_argument("--ps", type=int, default=50, help="每页条数，上限 50")
+    p.add_argument("--ps", type=int, default=20, help="每页条数，默认 20，上限 50")
     p.set_defaults(func=cmd_discover)
 
     p = sub.add_parser("enqueue", help="登记 Issue/手工提交的 BV（不访问 B 站）")
@@ -557,14 +570,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("daily", help="每日流水线：热门 + 队列 + 续跑 + 评分 + 导出")
     p.add_argument("--popular-pages", type=int, default=1)
-    p.add_argument("--issue-limit", type=int, default=50)
-    p.add_argument("--popular-limit", type=int, default=50)
+    p.add_argument("--issue-limit", type=int, default=30)
+    p.add_argument("--popular-limit", type=int, default=20)
     p.add_argument("--skip-discover", action="store_true", help="跳过热门发现（测试用）")
     p.add_argument("--outdir", default="dist")
     p.add_argument("--formats", default="piliplus,csv,piliplus-new")
     _add_collector_opts(p)
-    # 每日 100 个视频要控制请求量：默认 1 页主评论 + 每楼 1 页
-    p.set_defaults(func=cmd_daily, max_main_pages=1, max_reply_pages=1)
+    p.set_defaults(func=cmd_daily, max_main_pages=2, max_reply_pages=10)
 
     p = sub.add_parser("score", help="对库中账号计分")
     p.add_argument("--scorer", default="rules", help="评分器名称")

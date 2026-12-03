@@ -26,13 +26,13 @@ uv run python -m biliblock export --outdir dist
 uv run python -m biliblock status
 ```
 
-默认请求间隔 1.0s ± 0.3s；单视频累计主评论 1 页即视为采样完成（`config/risk.yaml`）。
+默认请求间隔 1.0s ± 0.3s；单视频采样上限为 40 主评论 / 每楼 200 回复 / 总回复 2000（`config/risk.yaml`）。
 需要更深采样时显式调大 `--max-total-main-pages` / `--max-main-pages`。
 
 ### 热门发现与队列
 
 ```bash
-# 取热门第 1 页（50 条）入队
+# 取热门第 1 页（20 条）入队
 uv run python -m biliblock discover --source popular
 
 # 处理到期队列：跳过 48 小时内检查过的，最多 50 个
@@ -55,7 +55,7 @@ uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 | 命令 | 作用 |
 |---|---|
 | `init` | 建库，打印表与已注册组件 |
-| `discover` | 取热门列表入队（默认 1 页 50 条） |
+| `discover` | 取热门列表入队（默认 1 页 20 条） |
 | `collect` | 采集评论并入库（`--bvid` 或 `--queued`） |
 | `score` | 对库中全部账号评分 |
 | `export` | 从数据库导出名单 |
@@ -99,9 +99,13 @@ uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 `config/risk.yaml` 控制：
 
 - `min_interval_seconds` / `jitter_seconds`：请求间隔 1.0s ± 0.3s
-- `max_requests_per_run`：单次运行请求预算（默认 2500）
-- `max_total_main_pages_per_video`：单视频累计主评论页上限（默认 1）
-- `max_main_pages_per_video` / `max_reply_pages_per_root`：单次页数上限
+- `max_requests_per_run`：单次运行请求预算（默认 6000）
+- `max_main_comments_per_video`：单视频主评论上限（默认 40）
+- `max_total_replies_per_video`：单视频总回复上限（默认 2000）
+- `max_reply_pages_per_root`：每楼主评论回复页上限（默认 10）
+- `max_consecutive_empty_roots`：连续无回复主评论停止阈值（默认 10）
+- `retention_days`：block 数据保留天数（默认 180），超过只留 UID
+- `max_main_pages_per_video`：单次主评论页上限（默认 2）
 - `freshness_hours`：`--queued` 的新鲜度窗口（默认 48h）
 - `stop_codes`：`-352` / `-412` / `-799` 立即停止，不重试
 
@@ -133,6 +137,6 @@ uv run mypy src
 
 - 匿名采集会受 B 站风控与出口 IP 影响；失败时任务标记为 `partial`/`failed`，不代表「没有可疑账号」。
 - GitHub Actions 已实测：`view` 接口会被 412 拦截，采集器已改为本地 BV→AID 转换，评论接口可正常访问。
-- 热门列表每页最多 50 条，总量动态；默认只取 1 页。
+- 热门列表每页最多 50 条，总量动态；默认只取 20 条。
 - 账号动态补全未实现，7–9 分一律不导出。
 - 评分是启发式，不构成平台结论。

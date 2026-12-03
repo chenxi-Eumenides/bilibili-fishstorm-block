@@ -307,11 +307,14 @@ def test_collect_video_full_flow() -> None:
         "reply 300000005 p1: 0",
     ]
 
-    # 完成后游标：主评论完成、楼中楼根评论全部移除
+    # 完成后游标：主评论完成、楼中楼根评论全部移除，采样计数完整
     assert result.cursor == {
         "main_done": True,
         "main_offset": "",
         "main_pages_total": 2,
+        "main_comments_total": 4,
+        "reply_comments_total": 27,
+        "empty_streak": 0,
         "roots": [],
     }
     assert result.mode == 3
@@ -385,6 +388,325 @@ def test_collect_video_without_replies() -> None:
     assert result.reply_pages == 0
     assert result.reply_comments == 0
     assert all("/x/v2/reply/reply" not in c["url"] for c in client.calls)
+
+
+# ---------- collect_video：采样上限（主评论条数 / 连续空评论 / 总回复数） ----------
+
+
+def test_collect_video_max_main_comments_truncates_pages() -> None:
+    """主评论条数上限：3 页各 20 条，只取前 40 条，第 3 页不再请求。"""
+    pages = []
+    for i in range(3):
+        replies = [
+            make_root_reply(300700000 + i * 20 + j, "3501", f"评论 p{i}-{j}")
+            for j in range(20)
+        ]
+        pages.append(
+            make_main_payload(
+                replies,
+                is_end=(i == 2),
+                next_offset=None if i == 2 else f"OFFSET-{i + 2}",
+            )
+        )
+    client = FakeClient(pages)
+
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_main_comments=40,
+    )
+
+    # 第 3 页数据未请求：前 2 页累计 40 条即触发上限
+    assert len(client.calls) == 2
+    assert result.main_pages == 2
+    assert result.main_comments == 40
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert len(result.comments) == 40
+    assert result.cursor["main_done"] is True
+    assert result.cursor["main_comments_total"] == 40
+    assert result.cursor["main_pages_total"] == 2
+
+
+def test_collect_video_max_main_comments_truncates_mid_page() -> None:
+    """条数上限落在页中间：只保留剩余条数，账号同步裁剪。"""
+    replies = [
+        make_root_reply(300800000 + j, str(3601 + j), f"评论 {j}")
+        for j in range(20)
+    ]
+    page = make_main_payload(replies, is_end=False, next_offset="OFFSET-2")
+    client = FakeClient([page])
+
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_main_comments=5,
+    )
+
+    assert result.main_comments == 5
+    assert [c.text for c in result.comments] == [f"评论 {j}" for j in range(5)]
+    # 账号只保留被计入评论的 uid
+    assert set(result.accounts) == {3601 + j for j in range(5)}
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert result.cursor["main_comments_total"] == 5
+
+
+def test_collect_video_stops_on_consecutive_empty_roots() -> None:
+    """连续无回复主评论达到阈值：停止请求后续主评论页，已登记楼中楼仍处理。
+
+    第 1 页：1 条带回复 + 5 条无回复（streak=5）；
+    第 2 页：5 条无回复（streak 达到 10 → 触发提前停止，整页保留）；
+    第 3 页不应请求；带回复评论的楼中楼仍翻完。
+    """
+    root_with_replies = 300900000
+    page1 = make_main_payload(
+        [make_root_reply(root_with_replies, "3701", "有回复评论", rcount=20)]
+        + [
+            make_root_reply(300900100 + j, "3702", f"无回复 {j}")
+            for j in range(5)
+        ],
+        is_end=False,
+        next_offset="OFFSET-2",
+    )
+    page2 = make_main_payload(
+        [
+            make_root_reply(300900200 + j, "3703", f"第二页无回复 {j}")
+            for j in range(5)
+        ],
+        is_end=False,
+        next_offset="OFFSET-3",
+    )
+    reply_p1 = make_sub_payload(root_with_replies, 20, 20)
+
+    client = FakeClient([page1, page2, reply_p1])
+    checkpoints: list[dict] = []
+
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        max_consecutive_empty_roots=10,
+        checkpoint=checkpoints.append,
+    )
+
+    # 只请求了 2 页主评论（第 3 页不再请求）+ 1 页楼中楼
+    main_calls = [c for c in client.calls if c["url"].endswith("/x/v2/reply/main")]
+    reply_calls = [c for c in client.calls if c["url"].endswith("/x/v2/reply/reply")]
+    assert len(main_calls) == 2
+    assert len(reply_calls) == 1
+    assert result.main_pages == 2
+    assert result.main_comments == 11
+    assert result.reply_pages == 1
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    # 连续无回复计数持久化：第 1 页结尾 5，第 2 页累计到 10
+    assert checkpoints[0]["empty_streak"] == 5
+    assert result.cursor["empty_streak"] == 10
+    assert result.cursor["main_done"] is True
+    assert result.cursor["roots"] == []
+
+
+def test_collect_video_max_reply_pages_per_root_ten() -> None:
+    """每条主评论楼中楼最多 10 页：达到页数上限后根评论完成。"""
+    main_page = make_main_payload(
+        [make_root_reply(301000001, "3801", "十条楼中楼", rcount=999)],
+        is_end=True,
+    )
+    client = FakeClient(
+        [main_page], default=make_sub_payload(301000001, 20, 9999)
+    )
+
+    result = collect_video(
+        client, BVID, aid=AID, sleep=0, max_reply_pages=10
+    )
+
+    reply_calls = [c for c in client.calls if c["url"].endswith("/x/v2/reply/reply")]
+    assert len(reply_calls) == 10
+    assert [c["params"]["pn"] for c in reply_calls] == list(range(1, 11))
+    assert result.reply_pages == 10
+    assert result.reply_comments == 200
+    assert result.reached_end is True
+    assert result.stop_reason == ""
+    assert result.cursor["roots"] == []
+    assert result.cursor["reply_comments_total"] == 200
+
+
+def test_collect_video_max_total_replies_clears_remaining_roots() -> None:
+    """单视频总回复上限：达到后清空剩余 roots，本轮结束不再请求。"""
+    root_a = 301100001
+    root_b = 301100002
+    main_page = make_main_payload(
+        [
+            make_root_reply(root_a, "3901", "评论甲", rcount=999),
+            make_root_reply(root_b, "3902", "评论乙", rcount=999),
+        ],
+        is_end=True,
+    )
+    client = FakeClient(
+        [main_page],
+        default=make_sub_payload(root_a, 20, 9999),
+    )
+
+    result = collect_video(
+        client, BVID, aid=AID, sleep=0, max_total_replies=30
+    )
+
+    # 根 A 翻 2 页累计 40 条（>= 30）后触发上限，根 B 从未请求
+    reply_calls = [c for c in client.calls if c["url"].endswith("/x/v2/reply/reply")]
+    assert [c["params"]["root"] for c in reply_calls] == [str(root_a), str(root_a)]
+    assert result.reply_pages == 2
+    assert result.reply_comments == 40
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert result.cursor["reply_comments_total"] == 40
+    assert result.cursor["main_done"] is True
+    assert result.cursor["roots"] == []
+
+
+def test_sample_counts_resume_from_cursor_without_double_counting() -> None:
+    """续跑：主评论条数 / 楼中楼回复总数 / 连续空评论计数均从游标恢复。"""
+    # 主评论条数：游标已计入 30 条，上限 40 → 本页 20 条只保留 10 条
+    replies = [
+        make_root_reply(301200000 + j, "4001", f"续跑评论 {j}") for j in range(20)
+    ]
+    page = make_main_payload(replies, is_end=False, next_offset="OFFSET-X")
+    cursor = {
+        "main_done": False,
+        "main_offset": "OFFSET-X",
+        "main_pages_total": 2,
+        "main_comments_total": 30,
+        "reply_comments_total": 0,
+        "empty_streak": 0,
+        "roots": [],
+    }
+    client = FakeClient([page])
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_main_comments=40,
+        cursor=cursor,
+    )
+
+    assert result.main_comments == 10
+    assert len(result.comments) == 10
+    assert result.cursor["main_comments_total"] == 40
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert len(client.calls) == 1
+
+
+def test_reply_total_and_empty_streak_resume_from_cursor() -> None:
+    """续跑：楼中楼总回复数与连续空评论计数从游标恢复，不重复计数。"""
+    # 楼中楼总数：游标已计入 1990，上限 2000 → 本页 20 条计入后触发清空
+    # （游标 main_done=True，主评论零请求，因此不入队主评论响应）
+    root_rpid = 301300001
+    reply_p1 = make_sub_payload(root_rpid, 20, 999)
+    cursor = {
+        "main_done": True,
+        "main_offset": "",
+        "main_pages_total": 1,
+        "main_comments_total": 1,
+        "reply_comments_total": 1990,
+        "empty_streak": 0,
+        "roots": [
+            {"rpid": str(root_rpid), "next_pn": 1, "count": 999, "pages_done": 0}
+        ],
+    }
+    client = FakeClient([reply_p1])
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        max_total_replies=2000,
+        cursor=cursor,
+    )
+
+    assert result.reply_comments == 20
+    assert result.cursor["reply_comments_total"] == 2010
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert result.cursor["roots"] == []
+    assert len(client.calls) == 1
+
+    # 连续空评论：游标已有 streak=8，阈值 10 → 本页 2 条无回复即触发停止
+    page = make_main_payload(
+        [
+            make_root_reply(301300100, "4102", "空评论一"),
+            make_root_reply(301300101, "4103", "空评论二"),
+        ],
+        is_end=False,
+        next_offset="OFFSET-Y",
+    )
+    cursor2 = {
+        "main_done": False,
+        "main_offset": "OFFSET-Y",
+        "main_pages_total": 3,
+        "main_comments_total": 20,
+        "reply_comments_total": 0,
+        "empty_streak": 8,
+        "roots": [],
+    }
+    client2 = FakeClient([page])
+    result2 = collect_video(
+        client2,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_consecutive_empty_roots=10,
+        cursor=cursor2,
+    )
+
+    assert result2.main_comments == 2
+    assert result2.cursor["empty_streak"] == 10
+    assert result2.stop_reason == "sample_limit"
+    assert result2.reached_end is True
+    assert len(client2.calls) == 1  # 不再请求后续页
+
+
+def test_legacy_cursor_missing_count_fields_padded_to_zero() -> None:
+    """旧游标缺新计数字段：补 0 继续采集，不回退、不重复计数。"""
+    page = make_main_payload(
+        [make_root_reply(301400001, "4201", "旧游标续跑")],
+        is_end=True,
+    )
+    legacy_cursor = {
+        "main_done": False,
+        "main_offset": "",
+        "main_pages_total": 2,
+        "roots": [],
+    }
+    client = FakeClient([page])
+
+    result = collect_video(
+        client,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        cursor=legacy_cursor,
+        max_main_comments=40,
+    )
+
+    # 旧游标从 0 开始累计本次抓到的 1 条主评论（该评论无回复，streak 同步 +1）
+    assert result.main_pages == 1
+    assert result.main_comments == 1
+    assert result.cursor["main_comments_total"] == 1
+    assert result.cursor["reply_comments_total"] == 0
+    assert result.cursor["empty_streak"] == 1
+    assert result.reached_end is True
 
 
 # ---------- collect_video：风控 ----------

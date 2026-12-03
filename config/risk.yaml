@@ -1,24 +1,26 @@
 # 采集风控策略
 # 默认值保守：宁可慢、宁可少，也不触发 B 站风控。
 
-# 两次请求之间的最小间隔（秒）。命令行 --sleep 只能调大，不能调小。
+# 两次请求之间的间隔（秒）与随机抖动（±秒）。
 min_interval_seconds: 1.0
-# 实际间隔 = 1.0 ± 0.3 秒，避免固定节奏
 jitter_seconds: 0.3
 
-# 单次运行的请求总数上限，超出立即停止并保留已采集数据。
-max_requests_per_run: 2500
+# 单次运行的请求总数上限，超出立即停止并保留队列。
+max_requests_per_run: 6000
 
-# 单个视频累计主评论页上限：达到即视为采样完成（不再续跑）。
-# 防止每天 1 页导致 partial 无限累积；风控中断仍会续跑。
-max_total_main_pages_per_video: 1
+# 单视频采样上限（达到即视为采样完成，不再续跑）。
+max_main_pages_per_video: 2          # 约 40 条主评论
+max_main_comments_per_video: 40
+max_reply_pages_per_root: 10         # 每条约 200 条回复
+max_total_replies_per_video: 2000
+max_consecutive_empty_roots: 10      # 连续 10 条无回复主评论则停止扫主评论
+max_total_main_pages_per_video: 2
+
+# 数据保留：block 账号资料保留天数，超过只留 UID。
+retention_days: 180
 
 # 新鲜度窗口：同一视频在该时间内不重复采集（--queued 默认使用）。
 freshness_hours: 48
-
-# 单个视频的页数上限。
-max_main_pages_per_video: 40
-max_reply_pages_per_root: 40
 
 # 收到这些业务码立即停止当前批次，不重试。
 stop_codes: [-352, -412, -799]

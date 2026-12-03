@@ -19,6 +19,7 @@ from biliblock.repository import (
     appeal_if_listed,
     clear_pending_appeals,
     count_requests_since,
+    database_stats,
     export_rows,
     finish_run,
     get_video,
@@ -29,6 +30,7 @@ from biliblock.repository import (
     list_verdicts,
     list_videos,
     mark_checked,
+    prune_data,
     record_appeal,
     save_collection,
     save_verdict,
@@ -41,6 +43,7 @@ from biliblock.repository import (
 
 RULE_VERSION = "test-v1"
 EP0 = 1_700_000_000  # 对应 2023-11-14T22:13:20Z
+PRUNE_NOW = "2026-06-01T00:00:00Z"  # prune_data 测试用的固定「今天」
 
 
 @pytest.fixture()
@@ -117,6 +120,7 @@ def test_connect_idempotent(tmp_path: Path) -> None:
         "observations",
         "verdicts",
         "manual_overrides",
+        "blocked_uids",
         "runs",
         "video_runs",
     } <= names
@@ -547,6 +551,143 @@ def test_save_verdict_upsert(conn: sqlite3.Connection) -> None:
     assert list_verdicts(conn, "other-version") == []
 
 
+# ---------------------------------------------------------------- prune_data（每日裁剪）
+
+
+def _seed_account(conn: sqlite3.Connection, uid: int, *, last_seen_at: str) -> None:
+    """直插 accounts 行，精确控制 last_seen_at（save_collection 只能写当前时间）。"""
+    conn.execute(
+        """
+        INSERT INTO accounts (uid, latest_name, latest_level, latest_signature,
+                              first_seen_at, last_seen_at)
+        VALUES (?, '账号', 6, '签名', ?, ?)
+        """,
+        (uid, last_seen_at, last_seen_at),
+    )
+    conn.commit()
+
+
+def _seed_comment(conn: sqlite3.Connection, cid: str, uid: int) -> None:
+    """给指定 uid 直插一条评论（需先有 BV1abc 视频行）。"""
+    conn.execute(
+        """
+        INSERT INTO comments (comment_id, uid, bvid, root_rpid, text, created_at,
+                              first_run_id, last_seen_at)
+        VALUES (?, ?, 'BV1abc', NULL, '评论', NULL, 'run-1', ?)
+        """,
+        (cid, uid, db.utcnow()),
+    )
+    conn.commit()
+
+
+def _seed_observation(conn: sqlite3.Connection, uid: int) -> None:
+    """给指定 uid 直插一条观察记录。"""
+    conn.execute(
+        """
+        INSERT INTO observations (uid, bvid, run_id, level, name, signature,
+                                  dynamics_json, sampled_at)
+        VALUES (?, 'BV1abc', 'run-1', 6, '账号', '签名', NULL, ?)
+        """,
+        (uid, db.utcnow()),
+    )
+    conn.commit()
+
+
+def test_prune_data_matrix_and_idempotent(conn: sqlite3.Connection) -> None:
+    """prune_data 裁剪矩阵与幂等：
+    - 近期 block 完整保留；超期 block 归档 blocked_uids（无覆盖连 accounts 行删）；
+    - 非 block 无覆盖全删；有人工覆盖的保 accounts 行、只清数据；
+    - block 判定 + 有效 allow 覆盖：allow 优先，不归档。
+    """
+    upsert_video(conn, bvid="BV1abc")
+    now = datetime.strptime(PRUNE_NOW, "%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (now - timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent_seen = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_seen = (now - timedelta(days=181)).strftime("%Y-%m-%dT%H:%M:%SZ")  # 早于保留线
+
+    # uid → (last_seen_at, 自动判定, 人工覆盖 (decision, expires_at))
+    plan = {
+        101: (recent_seen, "block", None),           # 保留期内 block：完整保留
+        102: (old_seen, "block", None),              # 超期 block 无覆盖：归档 + accounts 删
+        103: (old_seen, "block", ("block", None)),   # 超期 block + block 覆盖：归档，accounts 留
+        104: (old_seen, "pass", None),               # pass 无覆盖：全删
+        105: (recent_seen, "uncertain", None),       # uncertain 无覆盖：全删（近期不豁免）
+        106: (old_seen, None, ("allow", None)),      # 仅 allow 覆盖：accounts 留，数据删
+        107: (old_seen, "block", ("allow", None)),   # block 判定 + 有效 allow：优先 allow 不归档
+        108: (old_seen, None, None),                 # 无判定无覆盖的普通账号：全删
+        109: (cutoff, "block", None),                # 恰好压线（== cutoff）：算保留期内
+    }
+    for uid, (seen, verdict, override) in plan.items():
+        _seed_account(conn, uid, last_seen_at=seen)
+        _seed_comment(conn, f"c{uid}", uid)
+        _seed_observation(conn, uid)
+        if verdict is not None:
+            save_verdict(
+                conn, uid=uid, rule_version=RULE_VERSION, score=10, verdict=verdict, matched=[]
+            )
+        if override is not None:
+            upsert_override(
+                conn,
+                uid=uid,
+                decision=override[0],
+                reason="人工",
+                actor="admin",
+                expires_at=override[1],
+            )
+
+    stats = prune_data(conn, rule_version=RULE_VERSION, retention_days=180, now=PRUNE_NOW)
+    assert stats == {
+        "archived_uids": 2,        # 102、103
+        "deleted_accounts": 4,     # 102、104、105、108
+        "deleted_comments": 7,     # 除 101、109 外全部
+        "deleted_observations": 7,
+        "deleted_verdicts": 5,     # 102、103、104、105、107（106/108 无判定）
+        "kept_block_accounts": 2,  # 101、109
+        "blocked_uids_total": 2,
+    }
+
+    assert {row[0] for row in conn.execute("SELECT uid FROM accounts")} == {
+        101, 103, 106, 107, 109,
+    }
+    assert {row[0] for row in conn.execute("SELECT uid FROM comments")} == {101, 109}
+    assert {row[0] for row in conn.execute("SELECT uid FROM observations")} == {101, 109}
+    assert {row[0] for row in conn.execute("SELECT uid FROM verdicts")} == {101, 109}
+    assert {row[0] for row in conn.execute("SELECT uid FROM blocked_uids")} == {102, 103}
+    # videos 不在裁剪范围
+    assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
+
+    # 幂等：第二次执行不再归档、不再删任何行
+    assert prune_data(conn, rule_version=RULE_VERSION, retention_days=180, now=PRUNE_NOW) == {
+        "archived_uids": 0,
+        "deleted_accounts": 0,
+        "deleted_comments": 0,
+        "deleted_observations": 0,
+        "deleted_verdicts": 0,
+        "kept_block_accounts": 2,
+        "blocked_uids_total": 2,
+    }
+
+
+def test_prune_data_default_retention_and_now(conn: sqlite3.Connection) -> None:
+    """默认参数：retention_days=180、now 取当前 UTC；超期 block 一样归档。"""
+    upsert_video(conn, bvid="BV1abc")
+    stale = (
+        datetime.strptime(db.utcnow(), "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=181)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _seed_account(conn, 1, last_seen_at=stale)
+    _seed_comment(conn, "c1", uid=1)
+    save_verdict(conn, uid=1, rule_version=RULE_VERSION, score=10, verdict="block", matched=[])
+
+    stats = prune_data(conn, rule_version=RULE_VERSION)  # 不传 now / retention_days
+    assert stats["archived_uids"] == 1
+    assert stats["kept_block_accounts"] == 0
+    assert stats["blocked_uids_total"] == 1
+    assert {row[0] for row in conn.execute("SELECT uid FROM blocked_uids")} == {1}
+    assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM verdicts").fetchone()[0] == 0
+
+
 # ---------------------------------------------------------------- export_rows
 
 
@@ -617,6 +758,88 @@ def test_export_rows_expired_override_ignored(conn: sqlite3.Connection) -> None:
     assert len(rows) == 1
     assert rows[0]["verdict"] == "pass"
     assert rows[0]["overridden"] is False
+
+
+def test_export_rows_blocked_uid_archive(conn: sqlite3.Connection) -> None:
+    """导出兼容：blocked_uids 历史档案补行、allow 优先、appeals 过滤仍生效。"""
+    upsert_video(conn, bvid="BV1abc")
+    # 活跃 block：完整数据，导出行不受影响
+    _seed_account(conn, 10, last_seen_at=db.utcnow())
+    _seed_comment(conn, "c10", uid=10)
+    _seed_observation(conn, 10)
+    save_verdict(conn, uid=10, rule_version=RULE_VERSION, score=42, verdict="block", matched=[])
+    # 纯历史档案 uid：只有 blocked_uids 一行（明细已裁掉、无 accounts 行）
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (20)")
+    # 历史档案 + 有效 allow：allow 优先，不追加 block 档案行
+    _seed_account(conn, 30, last_seen_at=db.utcnow())
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (30)")
+    upsert_override(conn, uid=30, decision="allow", reason="误伤", actor="admin")
+    # 历史档案 + 已过期 allow：allow 失效，档案行照常导出
+    _seed_account(conn, 50, last_seen_at=db.utcnow())
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (50)")
+    upsert_override(
+        conn,
+        uid=50,
+        decision="allow",
+        reason="旧白名单",
+        actor="admin",
+        expires_at="2000-01-01T00:00:00Z",
+    )
+    # 历史档案 + 申诉 pending：与普通 block 一样被移出
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (40)")
+    record_appeal(conn, 40, at=db.utcnow())
+
+    rows = export_rows(conn, RULE_VERSION)
+    by_uid = {row["uid"]: row for row in rows}
+
+    # 活跃 block 正常导出
+    assert by_uid[10]["verdict"] == "block"
+    assert by_uid[10]["score"] == 42
+    assert by_uid[10]["source_bvids"] == ["BV1abc"]
+
+    # 纯档案 uid：补一行 block，score=0、空时间、空来源
+    assert by_uid[20] == {
+        "uid": 20,
+        "verdict": "block",
+        "score": 0,
+        "first_seen_at": "",
+        "last_seen_at": "",
+        "source_bvids": [],
+        "overridden": False,
+    }
+
+    # 有效 allow：不追加档案行（uid 30 以 allow 行出现，来自活跃账号查询）
+    assert by_uid[30]["verdict"] == "allow"
+    assert by_uid[30]["overridden"] is True
+
+    # 已过期 allow：仍以 block 档案导出
+    assert by_uid[50]["verdict"] == "block"
+    assert by_uid[50]["overridden"] is False
+    assert by_uid[50]["score"] == 0
+
+    # 申诉 pending：档案 uid 同样移出
+    assert 40 not in by_uid
+
+    # 结果按 uid 升序
+    assert [row["uid"] for row in rows] == [10, 20, 30, 50]
+
+
+def test_database_stats_counts_blocked_uids(conn: sqlite3.Connection) -> None:
+    """database_stats 含 blocked_uids 计数，导出统计把档案行计入 block。"""
+    upsert_video(conn, bvid="BV1abc")
+    _seed_account(conn, 1, last_seen_at=db.utcnow())
+    _seed_comment(conn, "c1", uid=1)
+    save_verdict(conn, uid=1, rule_version=RULE_VERSION, score=42, verdict="block", matched=[])
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (77)")
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (88)")
+
+    stats = database_stats(conn, RULE_VERSION)
+    assert stats["blocked_uids"] == 2
+    assert stats["accounts"] == 1
+    assert stats["comments"] == 1
+    assert stats["videos"] == 1
+    assert stats["verdicts"] == {"block": 1}
+    assert stats["exports"] == {"block": 3}  # 1 个活跃 block + 2 个历史档案
 
 
 # ---------------------------------------------------------------- runs / video_runs
@@ -809,3 +1032,50 @@ def test_appeal_only_counts_when_listed(conn: sqlite3.Connection) -> None:
     again = appeal_if_listed(conn, 1, rule_version=RULE_VERSION)
     assert again["recorded"] is False
     assert again["count"] == 1
+
+
+def test_appeal_returns_account_snapshot(conn: sqlite3.Connection) -> None:
+    save_collection(
+        conn,
+        run_id="run-1",
+        collection=_collection(
+            bvid="BV1snap",
+            accounts={7: AccountRecord(uid=7, name="测试账号", level=3)},
+            comments=[CommentRecord(comment_id="c-snap", uid=7, bvid="BV1snap", text="hi")],
+        ),
+    )
+    save_verdict(conn, uid=7, rule_version=RULE_VERSION, score=42, verdict="block", matched=[])
+
+    result = appeal_if_listed(conn, 7, rule_version=RULE_VERSION)
+    assert result["recorded"] is True
+    account = result["account"]
+    assert account["name"] == "测试账号"
+    assert account["level"] == 3
+    assert account["verdict"] == "block"
+    assert account["score"] == 42
+    assert account["comments"] == 1
+    assert account["source_bvids"] == ["BV1snap"]
+
+
+def test_appeal_marks_archived_uid(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (8)")
+    conn.commit()
+
+    result = appeal_if_listed(conn, 8, rule_version=RULE_VERSION)
+    assert result["recorded"] is True  # 档案 UID 仍在导出名单中，可被申诉
+    assert result["archived"] is True
+    assert result["account"] is None
+
+
+def test_archived_uid_stays_blocked_even_if_rescored_pass(conn: sqlite3.Connection) -> None:
+    """历史 block 档案 UID 即使后来重新出现并被判 pass，也仍以 block 导出。"""
+    conn.execute("INSERT INTO blocked_uids (uid) VALUES (9)")
+    save_collection(
+        conn,
+        run_id="run-1",
+        collection=_collection(accounts={9: _account(9)}, comments=[]),
+    )
+    save_verdict(conn, uid=9, rule_version=RULE_VERSION, score=0, verdict="pass", matched=[])
+
+    rows = {r["uid"]: r for r in export_rows(conn, RULE_VERSION)}
+    assert rows[9]["verdict"] == "block"

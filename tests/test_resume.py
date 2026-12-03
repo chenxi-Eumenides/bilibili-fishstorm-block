@@ -302,3 +302,97 @@ def test_max_total_main_pages_already_reached_returns_without_request() -> None:
     assert client.calls == []
     assert collection.reached_end is True
     assert collection.stop_reason == "sample_limit"
+
+
+# ---------- 采样计数跨运行累计：崩溃后续跑不重复计数 ----------
+
+
+def test_empty_streak_persists_across_crash() -> None:
+    """连续无回复计数跨运行累计：崩溃点之后继续累加并触发提前停止。"""
+    page1 = make_main_payload(
+        [
+            make_root_reply(301500000 + j, "4301", f"第一页无回复 {j}")
+            for j in range(5)
+        ],
+        is_end=False,
+        next_offset="OFFSET-2",
+    )
+    page2 = make_main_payload(
+        [
+            make_root_reply(301500100 + j, "4302", f"第二页无回复 {j}")
+            for j in range(5)
+        ],
+        is_end=False,
+        next_offset="OFFSET-3",
+    )
+
+    checkpoints: list[dict] = []
+
+    def crashing_checkpoint(snapshot: dict) -> None:
+        checkpoints.append(snapshot)
+        raise RuntimeError("模拟进程崩溃")
+
+    # 第 1 次运行：抓完第 1 页（5 条无回复，streak=5）后在 checkpoint 崩溃
+    client1 = FakeClient([page1])
+    with pytest.raises(RuntimeError):
+        collect_video(
+            client1,
+            BVID,
+            aid=AID,
+            sleep=0,
+            include_replies=False,
+            checkpoint=crashing_checkpoint,
+        )
+
+    saved = checkpoints[0]
+    assert saved["empty_streak"] == 5
+    assert saved["main_comments_total"] == 5
+    assert saved["reply_comments_total"] == 0
+
+    # 第 2 次运行：阈值 10 → 第 2 页 5 条无回复后 streak 达到 10，提前停止
+    client2 = FakeClient([page2])
+    result = collect_video(
+        client2,
+        BVID,
+        aid=AID,
+        sleep=0,
+        include_replies=False,
+        max_consecutive_empty_roots=10,
+        cursor=dict(saved),
+    )
+
+    assert result.main_comments == 5  # 只计入本次新抓的 5 条
+    assert result.cursor["main_comments_total"] == 10
+    assert result.cursor["empty_streak"] == 10
+    assert result.stop_reason == "sample_limit"
+    assert result.reached_end is True
+    assert len(client2.calls) == 1  # 第 3 页不再请求
+
+
+def test_resume_count_fields_invalid_values_padded_to_zero() -> None:
+    """续跑游标的计数字段类型不对：仅该字段补 0，其余翻页进度保留。"""
+    root_rpid = 301600001
+    cursor = {
+        "main_done": True,
+        "main_offset": "",
+        "main_pages_total": 2,
+        "main_comments_total": "坏数据",
+        "reply_comments_total": None,
+        "empty_streak": -3,
+        "roots": [
+            {"rpid": str(root_rpid), "next_pn": 2, "count": 40, "pages_done": 1}
+        ],
+    }
+    reply_p2 = make_sub_payload(root_rpid, 20, 40, start=20)
+
+    client = FakeClient([reply_p2])
+    result = collect_video(client, BVID, aid=AID, sleep=0, cursor=cursor)
+
+    # 翻页进度不受影响：从 next_pn=2 继续；坏计数字段补 0 后只累计本次
+    assert client.calls[0]["params"]["pn"] == 2
+    assert result.reply_pages == 1
+    assert result.reply_comments == 20
+    assert result.cursor["main_comments_total"] == 0
+    assert result.cursor["reply_comments_total"] == 20
+    assert result.cursor["empty_streak"] == 0
+    assert result.reached_end is True

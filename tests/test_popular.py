@@ -83,10 +83,10 @@ def test_two_pages_dedup_and_fields() -> None:
         1700000000,
         100,
     )
-    # 请求参数：两页分别为 pn=1 / pn=2，ps 默认 50
+    # 请求参数：两页分别为 pn=1 / pn=2，ps 默认 20
     assert [c["url"] for c in client.calls] == [POPULAR_URL, POPULAR_URL]
-    assert client.calls[0]["params"] == {"ps": 50, "pn": 1}
-    assert client.calls[1]["params"] == {"ps": 50, "pn": 2}
+    assert client.calls[0]["params"] == {"ps": 20, "pn": 1}
+    assert client.calls[1]["params"] == {"ps": 20, "pn": 2}
 
 
 def test_no_more_stops_early() -> None:

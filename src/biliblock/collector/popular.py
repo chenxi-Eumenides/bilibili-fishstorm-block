@@ -72,7 +72,7 @@ def fetch_popular(
     client: JsonClient,
     *,
     max_pages: int = 1,
-    ps: int = 50,
+    ps: int = 20,
     sleep: float = 1.5,
     progress: Callable[[str], None] | None = None,
 ) -> list[PopularVideo]:

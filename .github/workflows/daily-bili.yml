@@ -11,10 +11,10 @@ on:
         default: "1"
       popular_limit:
         description: "本次处理热门视频上限"
-        default: "50"
+        default: "20"
       issue_limit:
         description: "本次处理 Issue 视频上限"
-        default: "50"
+        default: "30"
 
 permissions:
   contents: write
@@ -46,17 +46,17 @@ jobs:
         env:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
           POPULAR_PAGES: ${{ inputs.popular_pages || '1' }}
-          POPULAR_LIMIT: ${{ inputs.popular_limit || '50' }}
-          ISSUE_LIMIT: ${{ inputs.issue_limit || '50' }}
+          POPULAR_LIMIT: ${{ inputs.popular_limit || '20' }}
+          ISSUE_LIMIT: ${{ inputs.issue_limit || '30' }}
         run: |
           set -euo pipefail
-          # 显式传 max-main-pages / max-reply-pages=1，控制每天约 100 个视频的请求预算（2000/次）；
-          # 超出预算的视频顺延到次日，属预期行为。失败视频不会导致命令非 0 退出。
+          # 每天 50 个视频（热门 20 + Issue 30）；单视频 2 页主评论 + 每楼 10 页。
+          # 预算 6000/次，超出会停止批次并顺延到次日。失败视频不会导致命令非 0 退出。
           uv run python -m biliblock --db "$DB_PATH" daily \
             --popular-pages "$POPULAR_PAGES" \
             --issue-limit "$ISSUE_LIMIT" \
             --popular-limit "$POPULAR_LIMIT" \
-            --max-main-pages 1 --max-reply-pages 1 \
+            --max-main-pages 2 --max-reply-pages 10 \
             --outdir "$RUNNER_TEMP/dist" \
             --formats piliplus,csv,piliplus-new \
             | tee /tmp/daily.json
@@ -75,6 +75,7 @@ jobs:
             echo "- 预算耗尽顺延：$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
             echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
             echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
+            echo "- 裁剪：归档 $(jq -r '.pruned.archived_uids // 0' /tmp/daily.json)，删除账号 $(jq -r '.pruned.deleted_accounts // 0' /tmp/daily.json)"
             echo "- 导出：全量 $(jq -r '.export.selected // 0' /tmp/daily.json) / 新增 $(jq -r '.export.new_selected // 0' /tmp/daily.json)"
             echo
             echo "### 累计总量"
@@ -142,6 +143,7 @@ jobs:
             echo "- 处理队列：$(jq -r '.queue.total // 0' /tmp/daily.json)"
             echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
             echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
+            echo "- 裁剪：归档 $(jq -r '.pruned.archived_uids // 0' /tmp/daily.json)，删除账号 $(jq -r '.pruned.deleted_accounts // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
             echo "- 预算耗尽顺延：$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
             echo

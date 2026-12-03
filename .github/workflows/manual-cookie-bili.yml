@@ -56,7 +56,7 @@ jobs:
           uv run python -m biliblock --db "$DB_PATH" collect \
             --bvid "$BVID" \
             --max-main-pages "$MAX_MAIN_PAGES" \
-            --max-reply-pages 1
+            --max-reply-pages 10
 
       - name: 未指定 BV 时跑每日流水线
         if: inputs.bvid == ''
@@ -66,8 +66,8 @@ jobs:
           set -euo pipefail
           # 与 daily-bili.yml 相同的显式预算参数；这里带 Cookie，可访问仅登录可见的内容
           uv run python -m biliblock --db "$DB_PATH" daily \
-            --popular-pages 1 --issue-limit 50 --popular-limit 50 \
-            --max-main-pages 1 --max-reply-pages 1 \
+            --popular-pages 1 --issue-limit 30 --popular-limit 20 \
+            --max-main-pages 2 --max-reply-pages 100 \
             --outdir "$RUNNER_TEMP/dist" \
             --formats piliplus,csv,piliplus-new
 

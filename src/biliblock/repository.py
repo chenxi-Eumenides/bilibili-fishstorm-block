@@ -626,18 +626,155 @@ def upsert_override(
     conn.commit()
 
 
+# ---------------------------------------------------------------- 每日裁剪
+
+
+def _delete_uid_rows(conn: sqlite3.Connection, table: str, uids: list[int]) -> int:
+    """按 uid 分块删除指定表的行，返回实际删除的行数。
+
+    表名只接受本模块内部传入的常量（comments/observations/verdicts/accounts），
+    uid 值一律走 ``?`` 参数化。
+    """
+    deleted = 0
+    for start in range(0, len(uids), _CHUNK):
+        chunk = uids[start : start + _CHUNK]
+        placeholders = ",".join("?" * len(chunk))
+        cursor = conn.execute(f"DELETE FROM {table} WHERE uid IN ({placeholders})", chunk)
+        deleted += cursor.rowcount
+    return deleted
+
+
+def prune_data(
+    conn: sqlite3.Connection,
+    *,
+    rule_version: str,
+    retention_days: int = 180,
+    now: str | None = None,
+) -> dict:
+    """每日裁剪：只保留屏蔽数据 + ``retention_days`` 天保留期（单事务，异常整体回滚）。
+
+    规则：
+    - 非 block 账号（当前版本判定为 pass/uncertain/visit，或无判定）不留任何
+      资料/评论/观察/判定；有人工覆盖的账号保留 accounts 行（manual_overrides
+      外键需要），只清数据；
+    - block 账号只保留最近 ``retention_days`` 天活跃的（accounts.last_seen_at
+      >= cutoff），账号行缺失视同超期；超期 block 归档进 ``blocked_uids``
+      （INSERT OR IGNORE 幂等），然后清掉评论/观察/判定；无人工覆盖的归档
+      账号连 accounts 行一起删除；
+    - uid 同时有 block 判定与有效 manual allow（未过期）时 allow 优先：
+      保留 accounts 行、清掉判定/评论/观察，不进 blocked_uids；
+    - 删除顺序 comments → observations → verdicts → accounts；
+      videos / video_runs / runs / appeals 不受影响。
+
+    返回统计 dict：archived_uids（本次新归档数）、deleted_accounts/comments/
+    observations/verdicts（各表实际删除行数）、kept_block_accounts（保留完整
+    数据的 block 账号数）、blocked_uids_total（档案表总量）。
+    """
+    now_str = now or utcnow()
+    cutoff = (
+        datetime.strptime(now_str, _ISO_FMT) - timedelta(days=retention_days)
+    ).strftime(_ISO_FMT)
+
+    # 裁剪范围内的 uid 及其关键属性：账号行 / 当前版本判定 / 人工覆盖
+    accounts = {
+        int(row["uid"]): row["last_seen_at"]
+        for row in conn.execute("SELECT uid, last_seen_at FROM accounts")
+    }
+    overrides = {
+        int(row["uid"]): (row["decision"], row["expires_at"])
+        for row in conn.execute("SELECT uid, decision, expires_at FROM manual_overrides")
+    }
+    verdicts = {
+        int(row["uid"]): row["verdict"]
+        for row in conn.execute(
+            "SELECT uid, verdict FROM verdicts WHERE rule_version = ?", (rule_version,)
+        )
+    }
+    # 其他规则版本残留的判定 uid 也纳入清理范围（含极端的无账号行脏数据）
+    universe: set[int] = (
+        accounts.keys()
+        | overrides.keys()
+        | verdicts.keys()
+        | {int(row[0]) for row in conn.execute("SELECT DISTINCT uid FROM verdicts")}
+    )
+
+    archived: list[int] = []   # 归档进 blocked_uids 的超期 block uid
+    keep_block: list[int] = [] # 保留期内、完整保留数据的 block uid
+    trim: list[int] = []       # 清数据但保留 accounts 行（有人工覆盖 / allow 优先）
+    purge: list[int] = []      # 连 accounts 行一起删（无覆盖）
+    for uid in sorted(universe):
+        override = overrides.get(uid)
+        allow_active = (
+            override is not None
+            and override[0] == "allow"
+            and (override[1] is None or override[1] > now_str)
+        )
+        if verdicts.get(uid) == "block":
+            if allow_active:
+                # manual allow 优先于 block 判定：不归档，accounts 行留作外键
+                trim.append(uid)
+            elif uid in accounts and accounts[uid] >= cutoff:
+                keep_block.append(uid)
+            else:
+                archived.append(uid)
+                if override is None:
+                    purge.append(uid)  # 无覆盖才删 accounts 行
+        elif override is not None:
+            trim.append(uid)  # 非 block 但有人工覆盖：accounts 行是外键依赖
+        else:
+            purge.append(uid)
+
+    with conn:  # 单事务：任何一步失败整体回滚
+        # 1. 归档 uid 写入 blocked_uids；先查重，统计「本次真正新增」的数量
+        already_archived: set[int] = set()
+        for start in range(0, len(archived), _CHUNK):
+            chunk = archived[start : start + _CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            sql = f"SELECT uid FROM blocked_uids WHERE uid IN ({placeholders})"
+            already_archived.update(int(row[0]) for row in conn.execute(sql, chunk))
+        newly_archived = [uid for uid in archived if uid not in already_archived]
+        conn.executemany(
+            "INSERT OR IGNORE INTO blocked_uids (uid) VALUES (?)",
+            [(uid,) for uid in newly_archived],
+        )
+
+        # 2. 清数据：comments → observations → verdicts（保留期内的 block 不动）
+        data_delete = sorted(set(archived) | set(trim) | set(purge))
+        deleted_comments = _delete_uid_rows(conn, "comments", data_delete)
+        deleted_observations = _delete_uid_rows(conn, "observations", data_delete)
+        deleted_verdicts = _delete_uid_rows(conn, "verdicts", data_delete)
+
+        # 3. 最后删 accounts 行：归档无覆盖的 + 非 block 无覆盖的
+        deleted_accounts = _delete_uid_rows(conn, "accounts", sorted(set(purge)))
+
+    blocked_uids_total = int(conn.execute("SELECT COUNT(*) FROM blocked_uids").fetchone()[0])
+    return {
+        "archived_uids": len(newly_archived),
+        "deleted_accounts": deleted_accounts,
+        "deleted_comments": deleted_comments,
+        "deleted_observations": deleted_observations,
+        "deleted_verdicts": deleted_verdicts,
+        "kept_block_accounts": len(keep_block),
+        "blocked_uids_total": blocked_uids_total,
+    }
+
+
 # ---------------------------------------------------------------- 导出
 
 
 def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
-    """整理导出行：自动判定 + 人工覆盖合成最终 verdict。
+    """整理导出行：自动判定 + 人工覆盖合成最终 verdict，并补上历史 block 档案。
 
     - 基础 verdict 来自 verdicts 表（rule_version 精确匹配）；
     - 有效 manual_override 覆盖：block→"block"，allow→"allow"
       （allow 行也返回，是否过滤交给导出层）；
     - 只有覆盖、没有自动判定的账号也返回（score 记 0），
       覆盖已过期则退回自动判定；
-    - source_bvids 从 observations 按 uid 聚合，去重排序。
+    - source_bvids 从 observations 按 uid 聚合，去重排序；
+    - ``blocked_uids`` 里的历史 block 档案（超出保留期、明细已裁掉的 uid）
+      也追加导出：verdict=block、score=0、无时间与来源；已出现在结果里的
+      uid 不重复追加，有效 manual allow 优先（allow 时不追加）；
+    - 结果按 uid 升序。
     """
     now = utcnow()
     rows = conn.execute(
@@ -691,6 +828,38 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
         for item in out:
             item["source_bvids"] = sorted(bvids.get(item["uid"], ()))
 
+    # 历史 block 档案（blocked_uids）：活跃账号查询覆盖不到的 uid 也导出。
+    # - 已在结果中的 uid 不重复追加（如仍有覆盖行的归档账号）；
+    # - 有效 manual allow 优先：allow 账号不被 block 档案覆盖；
+    # - 已过期的 allow 视同无覆盖，档案行照常导出。
+    allow_uids = {
+        int(row["uid"])
+        for row in conn.execute("SELECT uid, decision, expires_at FROM manual_overrides")
+        if row["decision"] == "allow" and (row["expires_at"] is None or row["expires_at"] > now)
+    }
+    archived_rows: dict[int, dict] = {}
+    for row in conn.execute("SELECT uid FROM blocked_uids ORDER BY uid ASC"):
+        uid = int(row["uid"])
+        if uid in allow_uids:
+            continue
+        existing = next((item for item in out if item["uid"] == uid), None)
+        if existing is not None and existing["verdict"] == "block":
+            continue  # 已有更完整的 block 行
+        if existing is not None:
+            out.remove(existing)  # 档案优先：历史 block 不因新判定变 pass 而被移除
+        archived_rows[uid] = {
+            "uid": uid,
+            "verdict": "block",
+            "score": 0,
+            "first_seen_at": "",
+            "last_seen_at": "",
+            "source_bvids": [],
+            "overridden": False,
+        }
+    out.extend(archived_rows.values())
+    out.sort(key=lambda item: item["uid"])
+    out.sort(key=lambda item: item["uid"])
+
     # 申诉过滤：永久排除，或申诉后 24 小时内临时移出（不影响评分结果）
     appeals = {
         int(row["uid"]): {
@@ -710,6 +879,43 @@ def _appeal_suppressed(appeal: dict | None) -> bool:
     if not appeal:
         return False
     return appeal["permanent"] or appeal["pending"] or appeal["count"] >= _APPEAL_PERMANENT_COUNT
+
+
+def account_snapshot(
+    conn: sqlite3.Connection, uid: int, *, rule_version: str
+) -> dict | None:
+    """返回某 UID 的数据库摘要，供申诉回评使用；只有 UID 档案时返回 None。"""
+    row = conn.execute(
+        "SELECT uid, latest_name, latest_level, first_seen_at, last_seen_at "
+        "FROM accounts WHERE uid = ?",
+        (uid,),
+    ).fetchone()
+    if row is None:
+        return None
+    verdict_row = conn.execute(
+        "SELECT verdict, score FROM verdicts WHERE uid = ? AND rule_version = ?",
+        (uid, rule_version),
+    ).fetchone()
+    comments = int(
+        conn.execute("SELECT COUNT(*) FROM comments WHERE uid = ?", (uid,)).fetchone()[0]
+    )
+    sources = [
+        str(r[0])
+        for r in conn.execute(
+            "SELECT DISTINCT bvid FROM observations WHERE uid = ? ORDER BY bvid", (uid,)
+        )
+    ]
+    return {
+        "uid": int(row["uid"]),
+        "name": row["latest_name"],
+        "level": row["latest_level"],
+        "verdict": verdict_row["verdict"] if verdict_row else None,
+        "score": int(verdict_row["score"]) if verdict_row else 0,
+        "first_seen_at": row["first_seen_at"],
+        "last_seen_at": row["last_seen_at"],
+        "comments": comments,
+        "source_bvids": sources,
+    }
 
 
 def appeal_if_listed(
@@ -732,10 +938,20 @@ def appeal_if_listed(
             "reason": "not_listed",
             "count": int(current["count"]) if current else 0,
             "permanent": bool(current["permanent"]) if current else False,
+            "account": account_snapshot(conn, uid, rule_version=rule_version),
+            "archived": (
+                conn.execute("SELECT 1 FROM blocked_uids WHERE uid = ?", (uid,)).fetchone()
+                is not None
+            ),
         }
     result = record_appeal(conn, uid, at=at)
     result["recorded"] = True
     result["was_listed"] = True
+    result["account"] = account_snapshot(conn, uid, rule_version=rule_version)
+    result["archived"] = (
+        conn.execute("SELECT 1 FROM blocked_uids WHERE uid = ?", (uid,)).fetchone()
+        is not None
+    )
     return result
 
 
@@ -788,13 +1004,13 @@ def clear_pending_appeals(conn: sqlite3.Connection) -> int:
 def database_stats(conn: sqlite3.Connection, rule_version: str) -> dict:
     """库的总量统计，用于 Release 说明与监控。
 
-    - accounts/comments/videos：全库累计；
+    - accounts/comments/videos/blocked_uids：全库累计；
     - verdicts：当前规则版本下的判定分布；
-    - exports：按最终 verdict（含人工覆盖）统计可导出行数。
+    - exports：按最终 verdict（含人工覆盖与 blocked_uids 历史档案）统计可导出行数。
     """
     counts = {
         table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
-        for table in ("accounts", "comments", "videos")
+        for table in ("accounts", "comments", "videos", "blocked_uids")
     }
     verdicts = {row[0]: int(row[1]) for row in conn.execute(
         "SELECT verdict, COUNT(*) FROM verdicts WHERE rule_version = ? GROUP BY verdict",

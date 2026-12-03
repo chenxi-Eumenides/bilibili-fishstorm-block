@@ -2,6 +2,8 @@
 
 所有建表 DDL 都在 schema.sql 中；本模块负责加载、连接参数与
 videos 表的增量列迁移，不包含任何业务表操作（见 repository.py）。
+新增整表（如 v3 的 blocked_uids）只靠 schema.sql 的
+CREATE TABLE IF NOT EXISTS 在 connect() 时补建，不需要额外迁移。
 """
 
 from __future__ import annotations

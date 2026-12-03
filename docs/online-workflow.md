@@ -16,12 +16,13 @@
 
 ```text
 23:17 UTC（北京 07:17）
-  ├─ discover 热门第 1 页 → 50 个新视频入队
-  ├─ 取 partial/failed 全部续跑（不占 100 名额）
-  ├─ 取 queued issue 最多 50 个
-  ├─ 取 queued popular 最多 50 个
-  ├─ 逐个采集（1 页主评论 + 每楼 1 页）
+  ├─ discover 热门第 1 页（ps=20）→ 20 个新视频入队
+  ├─ 取 partial/failed 全部续跑（不占 50 名额）
+  ├─ 取 queued issue 最多 30 个
+  ├─ 取 queued popular 最多 20 个
+  ├─ 逐个采集（40 条主评论 + 每楼 200 条回复，单视频总回复 2000）
   ├─ 评分（7–9 分不导出）
+  ├─ 裁剪数据库（非 block 删除；block 超过 180 天只留 UID）
   ├─ 导出 PiliPlus / CSV
   ├─ 提交 data 分支
   └─ 创建 Release daily-YYYY-MM-DD
@@ -29,15 +30,14 @@
 
 ### 配额与请求量
 
-- 每天 100 个新视频：50 热门 + 50 Issue；未用完的 Issue 名额不转给热门。
-- 续跑不占 100 名额，但消耗请求预算。
-- 每个视频约 1 页主评论 + 每个有回复的主评论 1 页楼中楼 ≈ 20–21 次请求。
-- `max_total_main_pages_per_video: 1`：抓满 1 页即视为采样完成，不再续跑；
-  只有风控或预算中断才保持 partial，次日继续。
-- `max_requests_per_run: 2500`，100 个视频约需 2100 次请求（约 40–45 分钟，含网络延迟）。
-- 预算耗尽时停止，剩余视频保持 queued，次日继续。
-
-如果每天 100 个经常跑不完，优先调 `config/risk.yaml` 的 `max_requests_per_run` 到 3000（约 75 分钟），而不是缩短请求间隔。
+- 每天 50 个新视频：**20 热门 + 30 Issue**；未用完的 Issue 名额不转给热门。
+- 续跑不占 50 名额，但消耗请求预算。
+- 单视频最多：2 页主评论（约 40 条）+ 每楼 10 页（200 条）+ 总回复 2000 条。
+- 单视频最坏请求：2 + 2000/20 = **102 次**。
+- 50 个视频最坏：**5,100 次**；`max_requests_per_run: 6000`，约 **1.5–2 小时**。
+- 连续 10 条无回复主评论会提前停止扫主评论。
+- 达到 40 / 200 / 2000 上限是「采样完成」，不是 partial；只有风控、错误、预算中断才是 partial。
+- 预算耗尽时停止批次，当前视频保持原状态，剩余视频保持 queued，次日继续。
 
 ## 3. data 分支
 
@@ -46,6 +46,17 @@
 - 首次运行由 `scripts/data_branch.sh` 自动创建 orphan `data` 分支。
 - 提交身份 `github-actions[bot]`；push 失败不做 force push，交给下一次运行恢复。
 - 历史增长与压缩策略见 [`database-size.md`](database-size.md)。
+
+### 数据保留
+
+每日评分后自动裁剪：
+
+- 非 block 账号：评论、观察、判定、账号全部删除；
+- block 账号：保留最近 180 天的资料、评论、观察、判定；
+- 超过 180 天未出现的 block 账号：只把 UID 移入 `blocked_uids`，其余删除；
+- 导出仍包含 `blocked_uids` 中的历史 UID（分数/时间/来源为空）；
+- `manual_overrides`、`appeals` 只保留 UID 与计数；
+- `videos`、`runs`、`video_runs` 保留（不含昵称/评论正文）。
 
 ## 4. Issue 提交流程
 
@@ -81,7 +92,8 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 4. 第 1、2 次：下一次发布中移出；发布完成后清除临时标记，过期后再次扫到会重新加入；
 5. 第 3 次：永久排除，之后不再加入；
 6. 不立即改写当前 Release；统一在下一次每日发布生效；
-7. 回评处理结果，打 `appeal:removed` / `appeal:permanent` / `appeal:not-listed` / `appeal:invalid` 标签；
+7. 回评处理结果；如果数据库里还有该 UID 的记录，一并回复昵称、等级、判定、分数、首次/最近出现、来源视频、评论条数；
+   超过 180 天只保留 UID 的，会提示「仅保留 UID」；打 `appeal:removed` / `appeal:permanent` / `appeal:not-listed` / `appeal:invalid` 标签；
 8. 回评后自动关闭 Issue。
 
 申诉不影响自动判定，因此临时窗口过期后不需要重跑规则，账号会按原 verdict 再次出现。
@@ -132,7 +144,7 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 |---|---|---|
 | `stop_reason=risk_control:-412` | 出口 IP 被风控 | 接受本次部分数据；次日重试；必要时手动 Cookie |
 | `-352` / `-799` | 频率/签名/IP | 停止，不重试；检查是否误改间隔 |
-| 预算耗尽 | 100 个视频超过 2500 请求 | 调大 `max_requests_per_run` 或减少每日数量 |
+| 预算耗尽 | 50 个视频超过 6000 请求 | 调大 `max_requests_per_run` 或减少每日数量 |
 | data push 失败 | 并发或远端更新 | 不做 force push；下次运行基于最新 data 重试 |
 | Release 已存在 | 同日重跑 | `gh release upload --clobber` 覆盖资产 |
 | 数据库过大 | 历史积累 | VACUUM、缩短保留期、压平 data 历史 |

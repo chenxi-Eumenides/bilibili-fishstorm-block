@@ -113,12 +113,30 @@ jobs:
             action="已记录第 3 次申诉：永久排除，下一次发布生效"
             label="appeal:permanent"
           else
-            action="已记录申诉：将在下一次发布中移出（24 小时内有效）"
+            action="已记录申诉：将在下一次发布中移出"
             label="appeal:removed"
           fi
 
-          body="$(printf '### 申诉结果\n\n- UID：`%s`\n- 处理：%s\n- 已记录次数：%s / 3\n\n> 只有当前已在名单中的 UID 才会被移除并计数；移除在**下一次发布**中生效。\n> 第 1、2 次仅临时移出，后续扫描再次命中会重新加入；第 3 次起永久排除。\n' \
-            "$uid" "$action" "$count")"
+          account="$(jq -c '.account // empty' /tmp/appeal.json)"
+          archived="$(jq -r '.archived // false' /tmp/appeal.json)"
+          info=""
+          if [ -n "$account" ]; then
+            name="$(jq -r '.account.name // "未知"' /tmp/appeal.json)"
+            level="$(jq -r '.account.level // "未知"' /tmp/appeal.json)"
+            verdict="$(jq -r '.account.verdict // "未知"' /tmp/appeal.json)"
+            score="$(jq -r '.account.score // 0' /tmp/appeal.json)"
+            first="$(jq -r '.account.first_seen_at // ""' /tmp/appeal.json)"
+            last="$(jq -r '.account.last_seen_at // ""' /tmp/appeal.json)"
+            sources="$(jq -r '.account.source_bvids // [] | join(", ")' /tmp/appeal.json)"
+            comments="$(jq -r '.account.comments // 0' /tmp/appeal.json)"
+            info="$(printf '\n### 数据库记录\n\n- 昵称：%s\n- 等级：%s\n- 判定：%s（%s 分）\n- 首次/最近：%s / %s\n- 来源视频：%s\n- 评论条数：%s\n' \
+              "$name" "$level" "$verdict" "$score" "${first:-未知}" "${last:-未知}" "${sources:-无}" "$comments")"
+          elif [ "$archived" = "true" ]; then
+            info=$'\n> 该 UID 超过 180 天未出现，数据库只保留 UID。\n'
+          fi
+
+          body="$(printf '### 申诉结果\n\n- UID：`%s`\n- 处理：%s\n- 已记录次数：%s / 3\n%s\n> 只有当前已在名单中的 UID 才会被移除并计数；移除在**下一次发布**中生效。\n> 第 1、2 次仅临时移出，后续扫描再次命中会重新加入；第 3 次起永久排除。\n' \
+            "$uid" "$action" "$count" "$info")"
           gh issue comment "$ISSUE_NUMBER" --body "$body"
           gh issue edit "$ISSUE_NUMBER" --add-label "$label"
 
