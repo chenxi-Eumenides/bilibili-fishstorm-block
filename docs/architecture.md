@@ -353,13 +353,13 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 | Workflow | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff / mypy / pytest |
-| `issue-router.yml` | `issues: opened` | `issues: write`, `contents: write` | 按标签/标题路由到视频入队或 UID 申诉；每个 Issue 一条运行 |
+| `issue-router.yml` | `issues: opened` | `issues: write`（申诉 job 额外 `contents`） | 视频提交只解析/回评/打队列标签；UID 申诉写库；每个 Issue 一条运行 |
 | `daily-bili.yml` | 每天 23:00 UTC + 手动 | `contents: write` | 热门 50 + Issue 50 + 续跑 → 评分 → 导出 → 提交 data → Release |
 | `manual-cookie-bili.yml` | 手动（环境审批） | `contents: write` | 维护者用 `BILI_COOKIE` 兜底，不参与定时 |
 
 安全约束：
 
-- 所有写库 workflow 共用一个 `concurrency: data-write`，禁止并行写。
+- 每日流水线、申诉、手动 Cookie 共用一个 `concurrency: data-write`；视频提交不写库，不占锁。
 - 不在 `pull_request_target` 或不可信输入上执行代码。
 - `BILI_COOKIE` 只放 Environment Secret，需人工批准；定时任务不引用。
 - Issue 只入队，不直接触发带凭据的采集。

@@ -42,6 +42,45 @@ jobs:
       - name: 准备数据分支
         run: bash scripts/data_branch.sh prepare "$RUNNER_TEMP/data"
 
+      - name: 摄取 Issue 队列
+        env:
+          DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh label create "request:accepted" --force >/dev/null 2>&1 || true
+          gh label create "request:invalid" --force >/dev/null 2>&1 || true
+          gh issue list --label request:queued --state open --limit 100 \
+            --json number,body,author > /tmp/issue-queue.json
+          jq -c '.[]' /tmp/issue-queue.json | while IFS= read -r item; do
+            num="$(jq -r '.number' <<<"$item")"
+            body="$(jq -r '.body // ""' <<<"$item")"
+            author="$(jq -r '.author.login // "unknown"' <<<"$item")"
+            mapfile -t bvids < <(
+              printf '%s\n' "$body" \
+                | grep -oE 'BV[0-9A-Za-z]{10}' \
+                | awk '!seen[$0]++' \
+                | head -5 || true
+            )
+            if [ "${#bvids[@]}" -eq 0 ]; then
+              gh issue edit "$num" --remove-label request:queued --add-label request:invalid
+              continue
+            fi
+            args=()
+            for bv in "${bvids[@]}"; do args+=(--bvid "$bv"); done
+            result="$(uv run python -m biliblock --db "$DB_PATH" enqueue \
+              "${args[@]}" --source issue --issue-number "$num" --requested-by "$author")"
+            echo "issue #$num: $result"
+            accepted="$(jq '.accepted | length' <<<"$result")"
+            invalid="$(jq '[.rejected[] | select(.reason != "duplicate")] | length' <<<"$result")"
+            if [ "$accepted" -eq 0 ] && [ "$invalid" -gt 0 ]; then
+              gh issue edit "$num" --remove-label request:queued --add-label request:invalid
+            else
+              gh issue edit "$num" --remove-label request:queued --add-label request:accepted
+            fi
+          done
+
       - name: 运行每日流水线（匿名）
         env:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3

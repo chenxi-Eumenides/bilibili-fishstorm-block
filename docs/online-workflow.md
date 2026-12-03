@@ -7,7 +7,7 @@
 | 文件 | 触发 | 权限 | 行为 |
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
-| `issue-router.yml` | Issue opened | `contents: write`, `issues: write` | 按标签/标题路由：视频提交入队；UID 申诉处理并回评。每个 Issue 只产生一条运行 |
+| `issue-router.yml` | Issue opened | `issues: write`（申诉 job 额外 `contents: write`） | 视频提交只解析/回评/打 `request:queued`，不写库；UID 申诉立即处理并回评 |
 | `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
 | `manual-cookie-bili.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
 
@@ -41,7 +41,8 @@
 ## 3. data 分支
 
 - 只保存 `state/biliblock.sqlite3` 与轻量摘要，不保存导出文件。
-- 所有写库 workflow 共用 `concurrency: data-write`，串行执行。
+- 每日流水线、申诉、手动 Cookie 共用 `concurrency: data-write`，串行写库。
+- 视频提交不写库，不占用该锁，可以与每日流水线并行。
 - 首次运行由 `scripts/data_branch.sh` 自动创建 orphan `data` 分支。
 - 提交身份 `github-actions[bot]`；push 失败不做 force push，交给下一次运行恢复。
 - 历史增长与压缩策略见 [`database-size.md`](database-size.md)。
@@ -64,19 +65,17 @@ Issue Form 的标签固定为 `video-request`，字段：
 - BV 号（必填，每行一个，最多 5 个）
 - 其他参考信息（可选，理由/主评论定位等）
 
-服务端行为：
+服务端行为（两步，视频提交不写数据库）：
 
-1. 从正文提取 `BV[0-9A-Za-z]{10}`，去重，最多 5 个；
-2. `enqueue` 校验格式与重复，不限制同一用户的提交次数；
-3. 新 BV 以 `source=issue` 入队；
-4. 回评一条汇总，打标签：
-   - `request:queued`：至少一个入队
-   - `request:duplicate`：全部已存在
-   - `request:invalid`：格式错误或超配额
-5. 每日任务处理完该视频后，再回评一次结果（状态、本次账号/评论、该视频累计、Release）。
-   为避免 partial 视频连续多天续跑时刷屏，只在「首次处理」和「完成/失败」时回评，最多两条。
-   `complete` 时打 `request:done` 并自动关闭 Issue；`partial` 保持打开。
-6. 同一 Issue 不重复入队；重复提交只提示状态。
+1. **Issue opened**：路由工作流只解析正文，提取 `BV[0-9A-Za-z]{10}`，去重取前 5 个；
+   立即回评并打 `request:queued`，不访问 B 站、不写 data 分支，因此可以随时提交，不受每日流水线影响。
+2. **下一次每日任务开始时**：扫描 open 且带 `request:queued` 的 Issue，逐个 `enqueue`：
+   - 新 BV 以 `source=issue` 入队；
+   - 重复 BV 只建立 `issue_videos` 关联，不重复入队；
+   - 成功后移除 `request:queued`，打 `request:accepted`；解析失败打 `request:invalid`。
+3. 每日任务处理完该视频后回评结果（状态、本次账号/评论、该视频累计、Release）；
+   `complete` 时打 `request:done` 并自动关闭；`partial` 保持打开。
+4. 同一 Issue 不重复入队；重复提交只提示状态。
 
 ### 申诉（不审核）
 
