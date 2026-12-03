@@ -1,0 +1,30 @@
+# 一次性/维护用：创建 Issue 流程需要的标签。
+# 仓库的 PAT 可能没有 labels 权限，所以用 Actions 自带的 GITHUB_TOKEN 执行。
+name: Setup labels
+
+on:
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create labels
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh label create "video-request" --color "1D76DB" \
+            --description "待检查的视频提交" --force >/dev/null 2>&1 || true
+          gh label create "request:queued" --color "FEF2C0" \
+            --description "已入队，等待每日任务" --force >/dev/null 2>&1 || true
+          gh label create "request:duplicate" --color "0E8A16" \
+            --description "视频已在库中" --force >/dev/null 2>&1 || true
+          gh label create "request:invalid" --color "5319E7" \
+            --description "BV 无效或超出配额" --force >/dev/null 2>&1 || true
+          echo "labels ready"
