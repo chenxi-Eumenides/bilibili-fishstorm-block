@@ -50,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           gh label create "request:accepted" --force >/dev/null 2>&1 || true
+          gh label create "request:duplicate" --force >/dev/null 2>&1 || true
           gh label create "request:invalid" --force >/dev/null 2>&1 || true
           gh issue list --label request:queued --state open --limit 100 \
             --json number,body,author > /tmp/issue-queue.json
@@ -75,8 +76,14 @@ jobs:
             echo "issue #$num: $result"
             accepted="$(jq '.accepted | length' <<<"$result")"
             invalid="$(jq '[.rejected[] | select(.reason != "duplicate")] | length' <<<"$result")"
+            linked="$(jq '[.rejected[] | select(.linked == true)] | length' <<<"$result")"
             if [ "$accepted" -eq 0 ] && [ "$invalid" -gt 0 ]; then
               gh issue edit "$num" --remove-label request:queued --add-label request:invalid
+            elif [ "$accepted" -eq 0 ] && [ "$linked" -eq 0 ]; then
+              # 全部是已完成的重复视频：没有后续处理，直接回评并关闭
+              gh issue edit "$num" --remove-label request:queued --add-label request:duplicate
+              gh issue comment "$num" --body "这些视频已在库中处理过，无需重复入队。"
+              gh issue close "$num" --reason completed
             else
               gh issue edit "$num" --remove-label request:queued --add-label request:accepted
             fi
