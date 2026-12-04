@@ -339,7 +339,7 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 发布策略（未来）：
 
 - `piliplus_blocklist_YYYY-MM-DD.json`：全量，PiliPlus 直接导入。
-- `piliplus_blocklist_YYYY-MM-DD_new.json`：本次新增。
+- `piliplus_blocklist_YYYY-MM-DD_new.json`：本次新增（可选，默认不发布）。
 - `biliblock_blocklist_YYYY-MM-DD.csv`：人工审阅 / 其他工具。
 - `biliblock_blocklist_YYYY-MM-DD.json`：canonical 源数据（可选，默认不发布）。
 - `biliblock.sqlite3`：完整数据库快照（可选，供研究者）。

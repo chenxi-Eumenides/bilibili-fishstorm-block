@@ -103,15 +103,15 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 - tag：`daily-YYYY-MM-DD`；同日重跑用 `gh release upload --clobber`。
 - 资产：
   - `piliplus_blocklist_YYYY-MM-DD.json`（**全量** block，主文件）
-  - `piliplus_blocklist_YYYY-MM-DD_new.json`（最近 26 小时新增，可选增量）
   - `biliblock_blocklist_YYYY-MM-DD.csv`（全量）
+- 每日新增文件不再发布；需要时用 `--formats piliplus-new` 本地导出。
 - canonical JSON 默认不发布；需要时用 `--formats canonical` 本地导出。
 - 不上传 SQLite；数据库只在 data 分支。
 - Release 说明包含：
-  - 本次运行：热门新发现、处理队列、新增账号/评论、失败数
-  - 导出：全量 UID 数 + 本次新增 UID 数
-  - 累计总量：账号、评论、视频
-  - 判定分布（全库）
+  - 概览：今日处理视频、今日新增屏蔽、当前总屏蔽
+  - 详细信息：累计处理视频、判定分布（中文）、运行耗时、失败/预算顺延、规则版本
+  - 免责声明：算法筛选、未人工审核、导入自负；申诉走 Issue
+- 不提供导入步骤；文件表只标注「适用软件」，便于以后增加更多客户端。
 
 ## 6. Cookie 兜底（可选）
 

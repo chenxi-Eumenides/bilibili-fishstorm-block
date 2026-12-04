@@ -32,6 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 记录开始时间
+        run: echo "DAILY_START_TS=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -105,7 +108,7 @@ jobs:
             --popular-limit "$POPULAR_LIMIT" \
             --max-main-pages 2 --max-reply-pages 10 \
             --outdir "$RUNNER_TEMP/dist" \
-            --formats piliplus,csv,piliplus-new \
+            --formats piliplus,csv \
             | tee /tmp/daily.json
 
       - name: 写入 Step Summary
@@ -181,42 +184,62 @@ jobs:
         run: |
           set -euo pipefail
           tag="daily-$(date -u +%F)"
+          date_str="$(date -u +%F)"
+          videos="$(jq -r '.queue.total // 0' /tmp/daily.json)"
+          new_block="$(jq -r '.export.new_selected // 0' /tmp/daily.json)"
+          total_block="$(jq -r '.export.selected // 0' /tmp/daily.json)"
+          total_videos="$(jq -r '.totals.videos // 0' /tmp/daily.json)"
+          failed="$(jq -r '.failed // 0' /tmp/daily.json)"
+          budget="$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
+          rule="$(jq -r '.export.rule_version // .score.rule_version // ""' /tmp/daily.json)"
+          dist="$(jq -r '.score.counts as $c | "已屏蔽 \($c.block // 0) / 可疑 \($c.uncertain // 0) / 放行 \($c.pass // 0)" + (if ($c.visit // 0) > 0 then " / 待补 \($c.visit)" else "" end)' /tmp/daily.json)"
+          start="${DAILY_START_TS:-$(date +%s)}"
+          secs=$(( $(date +%s) - start ))
+          elapsed="$((secs / 60)) 分 $((secs % 60)) 秒"
           notes="/tmp/notes.md"
           {
-            echo "## 每日屏蔽名单（$(date -u +%F)）"
+            echo "# $date_str 每日屏蔽名单"
             echo
-            echo "### 本次运行"
-            echo "- 热门新发现：$(jq -r '.discovered.new // 0' /tmp/daily.json)"
-            echo "- 处理队列：$(jq -r '.queue.total // 0' /tmp/daily.json)"
-            echo "- 新增账号：$(jq -r '.new_accounts // 0' /tmp/daily.json)"
-            echo "- 新增评论：$(jq -r '.new_comments // 0' /tmp/daily.json)"
-            echo "- 裁剪：归档 $(jq -r '.pruned.archived_uids // 0' /tmp/daily.json)，删除账号 $(jq -r '.pruned.deleted_accounts // 0' /tmp/daily.json)"
-            echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
-            echo "- 预算耗尽顺延：$(jq -r '.budget_exhausted // 0' /tmp/daily.json)"
+            echo "## 概览"
             echo
-            echo "### 导出"
-            echo "- 全量屏蔽 UID：$(jq -r '.export.selected // 0' /tmp/daily.json)"
-            echo "- 本次新增 UID：$(jq -r '.export.new_selected // 0' /tmp/daily.json)"
-            echo "- 主文件：\`piliplus_blocklist_<日期>.json\`（全量，PiliPlus 直接导入）"
-            echo "- 增量文件：\`piliplus_blocklist_<日期>_new.json\`（最近 26 小时新增，可选）"
+            echo "| 指标 | 数值 |"
+            echo "|---|---:|"
+            echo "| 今日处理视频 | **$videos** |"
+            echo "| 今日新增屏蔽 | **$new_block** |"
+            echo "| 当前总屏蔽 | **$total_block** |"
             echo
-            echo "### 累计总量"
-            echo "- 账号：$(jq -r '.totals.accounts // 0' /tmp/daily.json)"
-            echo "- 评论：$(jq -r '.totals.comments // 0' /tmp/daily.json)"
-            echo "- 视频：$(jq -r '.totals.videos // 0' /tmp/daily.json)"
+            echo "## 下载"
             echo
-            echo "### 判定分布（全库）"
-            jq -r '.totals.verdicts // {} | to_entries[] | "- \(.key)：\(.value)"' /tmp/daily.json
+            echo "| 文件 | 适用软件 |"
+            echo "|---|---|"
+            echo "| \`piliplus_blocklist_$date_str.json\` | PiliPlus |"
+            echo "| \`biliblock_blocklist_$date_str.csv\` | 通用（表格 / 审阅） |"
             echo
-            echo "> 数据库（SQLite）保存在 data 分支，不随 Release 发布。"
-            echo "> 结果为启发式筛查，可能不完整，仅供导入参考。"
+            echo "## 详细信息"
+            echo
+            echo "| 指标 | 数值 |"
+            echo "|---|---:|"
+            echo "| 累计处理视频 | $total_videos |"
+            echo "| 判定分布 | $dist |"
+            echo "| 运行耗时 | $elapsed |"
+            echo "| 失败 / 预算顺延 | $failed / $budget |"
+            echo "| 规则版本 | $rule |"
+            echo
+            echo "> 本名单由算法根据公开评论自动筛选，**未经过人工审核**，可能存在误判或遗漏。导入及使用后果由使用者自行承担；如认为账号被误判，请通过本仓库的 Issue 提交申诉。"
           } > "$notes"
 
           if gh release view "$tag" >/dev/null 2>&1; then
-            # 当天已有 Release（如手动重跑）：只覆盖上传资产
+            # 当天已有 Release（如手动重跑）：更新说明、清理旧资产、覆盖上传
+            for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+              case "$asset" in
+                "piliplus_blocklist_$date_str.json"|"biliblock_blocklist_$date_str.csv") ;;
+                *) gh release delete-asset "$tag" "$asset" -y ;;
+              esac
+            done
+            gh release edit "$tag" --notes-file "$notes"
             gh release upload "$tag" "$RUNNER_TEMP/dist/"* --clobber
           else
             gh release create "$tag" "$RUNNER_TEMP/dist/"* \
-              --title "每日屏蔽名单 $tag" \
+              --title "$date_str 每日屏蔽名单" \
               --notes-file "$notes"
           fi

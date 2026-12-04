@@ -579,7 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--popular-limit", type=int, default=20)
     p.add_argument("--skip-discover", action="store_true", help="跳过热门发现（测试用）")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv")
     _add_collector_opts(p)
     p.set_defaults(func=cmd_daily, max_main_pages=2, max_reply_pages=10)
 
@@ -589,7 +589,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export", help="导出屏蔽名单")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv")
     p.add_argument(
         "--include-uncertain", action="store_true", help="把 7~9 分也加入导出（默认不加）"
     )
@@ -599,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_collect_args(p)
     p.add_argument("--scorer", default="rules")
     p.add_argument("--outdir", default="dist")
-    p.add_argument("--formats", default="piliplus,csv,piliplus-new")
+    p.add_argument("--formats", default="piliplus,csv")
     p.add_argument("--include-uncertain", action="store_true")
     p.set_defaults(func=cmd_run)
 

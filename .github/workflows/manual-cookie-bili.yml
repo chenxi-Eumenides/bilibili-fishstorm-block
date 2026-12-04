@@ -69,7 +69,7 @@ jobs:
             --popular-pages 1 --issue-limit 30 --popular-limit 20 \
             --max-main-pages 2 --max-reply-pages 100 \
             --outdir "$RUNNER_TEMP/dist" \
-            --formats piliplus,csv,piliplus-new
+            --formats piliplus,csv
 
       - name: 提交数据分支
         run: |

@@ -88,7 +88,7 @@ uv run python -m biliblock appeal --uid 123456 --actor issue --issue-number 1
 | 文件 | 说明 |
 |---|---|
 | `piliplus_blocklist_YYYY-MM-DD.json` | 纯 int JSON 数组，PiliPlus 本地黑名单直接导入（合并去重） |
-| `piliplus_blocklist_YYYY-MM-DD_new.json` | 最近 26 小时首次出现的新增 UID |
+| `piliplus_blocklist_YYYY-MM-DD_new.json` | 可选，最近 26 小时新增；不在 Release 发布 |
 | `biliblock_blocklist_YYYY-MM-DD.csv` | uid、判定、分数、首次/最近发现、来源 BV |
 | `biliblock_blocklist_YYYY-MM-DD.json` | canonical JSON，可选，默认不导出；用 `--formats canonical` |
 
