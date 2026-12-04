@@ -236,7 +236,7 @@ jobs:
                 *) gh release delete-asset "$tag" "$asset" -y ;;
               esac
             done
-            gh release edit "$tag" --notes-file "$notes"
+            gh release edit "$tag" --title "$date_str 每日屏蔽名单" --notes-file "$notes"
             gh release upload "$tag" "$RUNNER_TEMP/dist/"* --clobber
           else
             gh release create "$tag" "$RUNNER_TEMP/dist/"* \
