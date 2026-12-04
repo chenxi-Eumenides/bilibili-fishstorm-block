@@ -59,7 +59,8 @@ jobs:
             author="$(jq -r '.author.login // "unknown"' <<<"$item")"
             mapfile -t bvids < <(
               printf '%s\n' "$body" \
-                | grep -oE 'BV[0-9A-Za-z]{10}' \
+                | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+                | grep -E '^BV[0-9A-Za-z]{10}$' \
                 | awk '!seen[$0]++' \
                 | head -5 || true
             )

@@ -67,8 +67,10 @@ Issue Form 的标签固定为 `video-request`，字段：
 
 服务端行为（两步，视频提交不写数据库）：
 
-1. **Issue opened**：路由工作流只解析正文，提取 `BV[0-9A-Za-z]{10}`，去重取前 5 个；
-   立即回评并打 `request:queued`，不访问 B 站、不写 data 分支，因此可以随时提交，不受每日流水线影响。
+1. **Issue opened**：路由工作流扫描正文，只接受**整行只有 BV**（允许前后空白）的行，
+   去重取前 5 个；立即回评并打 `request:queued`。
+   不要求使用模板或标签；普通 Issue 也可以直接提交。没有 BV 的普通 Issue 会被静默忽略。
+   这一步不访问 B 站、不写 data 分支，因此可以随时提交，不受每日流水线影响。
 2. **下一次每日任务开始时**：扫描 open 且带 `request:queued` 的 Issue，逐个 `enqueue`：
    - 新 BV 以 `source=issue` 入队；
    - 重复 BV 只建立 `issue_videos` 关联，不重复入队；
