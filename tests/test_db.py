@@ -802,6 +802,7 @@ def test_export_rows_blocked_uid_archive(conn: sqlite3.Connection) -> None:
     # 纯档案 uid：补一行 block，score=0、空时间、空来源
     assert by_uid[20] == {
         "uid": 20,
+        "name": "",
         "verdict": "block",
         "score": 0,
         "first_seen_at": "",

@@ -109,7 +109,7 @@ jobs:
             --popular-limit "$POPULAR_LIMIT" \
             --max-main-pages 2 --max-reply-pages 10 \
             --outdir "$RUNNER_TEMP/dist" \
-            --formats piliplus,csv \
+            --formats piliplus,csv,bilimiao \
             | tee /tmp/daily.json
 
       - name: 写入 Step Summary
@@ -215,6 +215,7 @@ jobs:
             echo "|---|---|"
             echo "| \`piliplus_blocklist_$date_str.json\` | PiliPlus |"
             echo "| \`biliblock_blocklist_$date_str.csv\` | 通用（表格 / 审阅） |"
+            echo "| \`bilimiao_blocklist_$date_str.txt\` | Bilimiao |"
             echo
             echo "## 详细信息"
             echo
@@ -233,7 +234,7 @@ jobs:
             # 当天已有 Release（如手动重跑）：更新说明、清理旧资产、覆盖上传
             for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
               case "$asset" in
-                "piliplus_blocklist_$date_str.json"|"biliblock_blocklist_$date_str.csv") ;;
+                "piliplus_blocklist_$date_str.json"|"biliblock_blocklist_$date_str.csv"|"bilimiao_blocklist_$date_str.txt") ;;
                 *) gh release delete-asset "$tag" "$asset" -y ;;
               esac
             done

@@ -30,6 +30,7 @@
 |---|---|
 | `piliplus_blocklist_YYYY-MM-DD.json` | 全量 UID，PiliPlus 本地黑名单直接导入 |
 | `biliblock_blocklist_YYYY-MM-DD.csv` | CSV，便于审阅或其他工具 |
+| `bilimiao_blocklist_YYYY-MM-DD.txt` | Bilimiao 屏蔽设置备份（纯文本） |
 
 名单只包含 UID 与聚合信息，不包含昵称、签名、评论原文。导入前请自行复核。
 

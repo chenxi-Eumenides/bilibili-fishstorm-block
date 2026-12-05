@@ -7,17 +7,24 @@ last_seen_at/source_bvids/overridden），由注册表统一按名称查找与�
 from __future__ import annotations
 
 from ..registry import register_exporter
+from .bilimiao import format_bilimiao as _format_bilimiao
 from .canonical import format_canonical as _format_canonical
 from .csv import format_csv as _format_csv
 from .piliplus import format_piliplus as _format_piliplus
 
-__all__ = ["format_canonical", "format_csv", "format_piliplus"]
+__all__ = ["format_bilimiao", "format_canonical", "format_csv", "format_piliplus"]
 
 
 @register_exporter("piliplus", software="piliplus", extension=".json")
 def export_piliplus(rows, **_kwargs) -> bytes:
     """PiliPlus 本地黑名单：纯 int JSON 数组。"""
     return _format_piliplus([row["uid"] for row in rows])
+
+
+@register_exporter("bilimiao", software="bilimiao", extension=".txt")
+def export_bilimiao(rows, *, generated_at="", **_kwargs) -> bytes:
+    """Bilimiao 屏蔽设置备份：纯文本 UPPERS 段。"""
+    return _format_bilimiao(rows, generated_at=generated_at)
 
 
 @register_exporter("csv", software="biliblock", extension=".csv")
@@ -39,6 +46,7 @@ def export_piliplus_new(rows, *, new_rows=None, **_kwargs) -> bytes:
 
 
 # 保持旧导入路径可用
+format_bilimiao = _format_bilimiao
 format_canonical = _format_canonical
 format_csv = _format_csv
 format_piliplus = _format_piliplus

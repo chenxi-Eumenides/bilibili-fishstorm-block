@@ -801,7 +801,7 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
     now = utcnow()
     rows = conn.execute(
         """
-        SELECT a.uid, a.first_seen_at, a.last_seen_at,
+        SELECT a.uid, a.latest_name AS name, a.first_seen_at, a.last_seen_at,
                v.score AS v_score, v.verdict AS v_verdict,
                m.decision AS m_decision, m.expires_at AS m_expires_at
         FROM accounts a
@@ -829,6 +829,7 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
         out.append(
             {
                 "uid": int(row["uid"]),
+                "name": row["name"] or "",
                 "verdict": verdict,
                 "score": int(row["v_score"]) if row["v_score"] is not None else 0,
                 "first_seen_at": row["first_seen_at"],
@@ -871,6 +872,7 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
             out.remove(existing)  # 档案优先：历史 block 不因新判定变 pass 而被移除
         archived_rows[uid] = {
             "uid": uid,
+            "name": "",
             "verdict": "block",
             "score": 0,
             "first_seen_at": "",

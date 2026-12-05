@@ -104,6 +104,7 @@ Issue Form 标题 `[申诉] `，字段只有两个：
 - 资产：
   - `piliplus_blocklist_YYYY-MM-DD.json`（**全量** block，主文件）
   - `biliblock_blocklist_YYYY-MM-DD.csv`（全量）
+  - `bilimiao_blocklist_YYYY-MM-DD.txt`（Bilimiao 备份）
 - 每日新增文件不再发布；需要时用 `--formats piliplus-new` 本地导出。
 - canonical JSON 默认不发布；需要时用 `--formats canonical` 本地导出。
 - 不上传 SQLite；数据库只在 data 分支。
