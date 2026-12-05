@@ -8,13 +8,13 @@
 |---|---|---|---|
 | `ci.yml` | push / PR | 只读 | ruff、mypy、pytest |
 | `issue-router.yml` | Issue opened | `issues: write`（申诉 job 额外 `contents: write`） | 视频提交只解析/回评/打 `request:queued`，不写库；UID 申诉立即处理并回评 |
-| `daily-bili.yml` | 每天 23:17 UTC + 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
+| `daily-bili.yml` | 每天 07:17（Asia/Shanghai）+ 手动 | `contents: write` | 发现热门、续跑、采集、评分、导出、提交 data、发 Release |
 | `manual-cookie-bili.yml` | 手动（需环境审批） | `contents: write` | 用 `BILI_COOKIE` 兜底采集，不参与定时 |
 
 ## 2. 每日流程
 
 ```text
-23:17 UTC（北京 07:17）
+07:17（Asia/Shanghai）
   ├─ discover 热门第 1 页（ps=20）→ 20 个新视频入队
   ├─ 取 partial/failed 全部续跑（不占 50 名额）
   ├─ 取 queued issue 最多 30 个
