@@ -208,3 +208,30 @@ def test_budget_exhausted_stops_batch_without_failing_rest(tmp_path: Path) -> No
     assert [r["status"] for r in results] == ["budget_exhausted"]
     assert collector.calls == ["BV1"]
     assert repo.get_video(conn, "BV2")["status"] == "queued"
+
+
+def test_new_selected_uses_utc_day_boundary(tmp_path: Path) -> None:
+    """前一天首次出现的 block 账号不应计入今天的 new_selected。"""
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    collector = FakeCollector({"BVday": _collection("BVday")})
+    repo.start_run(conn, run_id="r-day", mode="anonymous", rule_version=ruleset.version)
+    collect_videos(conn, run_id="r-day", collector=collector, bvids=["BVday"])
+    score_accounts(conn, scorer=RuleScorer(ruleset))
+
+    # 把首次出现时间改到昨天
+    conn.execute(
+        "UPDATE accounts SET first_seen_at = '2000-01-01T00:00:00Z' WHERE uid = 1001"
+    )
+    conn.commit()
+
+    outdir = tmp_path / "dist"
+    exported = export_all(
+        conn,
+        rule_version=ruleset.version,
+        outdir=outdir,
+        formats=["piliplus", "piliplus-new"],
+    )
+    assert exported["selected"] == 1
+    assert exported["new_selected"] == 0
+    assert json.loads(Path(exported["files"]["piliplus-new"]).read_text()) == []

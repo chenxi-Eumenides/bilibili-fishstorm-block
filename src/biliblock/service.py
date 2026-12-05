@@ -158,9 +158,13 @@ def _select_rows(rows: list[dict], *, include_uncertain: bool) -> list[dict]:
     return selected
 
 
-def _new_rows(rows: list[dict], *, hours: int = 26) -> list[dict]:
-    """首次出现时间在最近 hours 小时内的行，用于每日增量导出。"""
-    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+def _new_rows(rows: list[dict], *, date: str | None = None) -> list[dict]:
+    """首次出现在指定 UTC 日期（默认今天）的行，用于每日增量统计/导出。
+
+    用「当天 00:00」而不是「最近 26 小时」，避免延迟运行时把前一天的批次算成新增。
+    """
+    day = date or time.strftime("%Y-%m-%d", time.gmtime())
+    cutoff = f"{day}T00:00:00Z"
     return [row for row in rows if (row.get("first_seen_at") or "") >= cutoff]
 
 
