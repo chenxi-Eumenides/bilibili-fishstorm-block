@@ -2,8 +2,9 @@ name: 每日流水线
 
 on:
   schedule:
-    # UTC 23:17 = 北京时间次日 07:17；避开整点调度拥堵（GitHub 整点常延迟）
-    - cron: '17 23 * * *'
+    # 北京时间 07:17；显式指定时区，避免 UTC 换算歧义
+    - cron: '17 7 * * *'
+      timezone: "Asia/Shanghai"
   workflow_dispatch:
     inputs:
       popular_pages:
