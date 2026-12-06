@@ -341,7 +341,7 @@ def format_csv(accounts) -> bytes: ...           # uid,verdict,score,first_seen,
 - `piliplus_blocklist_YYYY-MM-DD.json`：全量，PiliPlus 直接导入。
 - `piliplus_blocklist_YYYY-MM-DD_new.json`：本次新增（可选，默认不发布）。
 - `biliblock_blocklist_YYYY-MM-DD.csv`：账号级 CSV，便于审阅。
-- `biliblock_blocklist_YYYY-MM-DD_comments.csv`：评论级全信息 CSV，一条评论一行。
+- 评论级全信息 CSV（`csv-comments`）仅本地导出，不发布。
 - `bilimiao_blocklist_YYYY-MM-DD.txt`：Bilimiao 屏蔽设置备份（UPPERS 纯文本）。
 - `biliblock_blocklist_YYYY-MM-DD.json`：canonical 源数据（可选，默认不发布）。
 - `biliblock.sqlite3`：完整数据库快照（可选，供研究者）。

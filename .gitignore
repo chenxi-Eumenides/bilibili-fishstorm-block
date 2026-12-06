@@ -26,3 +26,6 @@ out/
 
 # Build output
 dist/
+
+# 本地私有导出（不提交）
+private/
