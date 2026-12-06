@@ -16,8 +16,12 @@ def _row(uid: int, **overrides: object) -> dict:
     """构造一行符合数据契约的判定记录，可通过关键字参数覆盖字段。"""
     row: dict = {
         "uid": uid,
+        "name": "测试账号",
+        "level": 3,
         "verdict": "block",
         "score": 90,
+        "matched": [{"id": "level>=5", "weight": 10}],
+        "rule_version": "v1",
         "first_seen_at": "2026-01-01T00:00:00+00:00",
         "last_seen_at": "2026-01-02T00:00:00+00:00",
         "source_bvids": [f"BV{uid}"],
@@ -31,7 +35,9 @@ def _row(uid: int, **overrides: object) -> dict:
 
 
 def test_csv_header_exact() -> None:
-    assert format_csv([]) == b"uid,verdict,score,first_seen_at,last_seen_at,source_bvids"
+    assert format_csv([]) == (
+        b"uid,name,level,verdict,score,matched,rule_version,source_bvids"
+    )
 
 
 def test_csv_sorted_by_uid_and_crlf() -> None:
@@ -39,7 +45,7 @@ def test_csv_sorted_by_uid_and_crlf() -> None:
     lines = text.split("\r\n")
     # 末尾无空行：恰好 4 行（表头 + 3 条记录）
     assert len(lines) == 4
-    assert lines[0] == "uid,verdict,score,first_seen_at,last_seen_at,source_bvids"
+    assert lines[0] == "uid,name,level,verdict,score,matched,rule_version,source_bvids"
     assert [line.split(",")[0] for line in lines[1:]] == ["1", "2", "3"]
 
 
@@ -48,6 +54,7 @@ def test_csv_source_bvids_joined_by_semicolon() -> None:
     lines = text.split("\r\n")
     assert lines[1].endswith("BV1")
     assert lines[2].endswith("BVc;BVa")
+    assert "level>=5:10" in lines[1]
 
 
 def test_csv_roundtrip_fields_match() -> None:
@@ -60,24 +67,28 @@ def test_csv_roundtrip_fields_match() -> None:
     header, body = parsed[0], parsed[1:]
     assert header == [
         "uid",
+        "name",
+        "level",
         "verdict",
         "score",
-        "first_seen_at",
-        "last_seen_at",
+        "matched",
+        "rule_version",
         "source_bvids",
     ]
     by_uid = {int(r[0]): r for r in body}
     assert by_uid[1] == [
         "1",
+        "测试账号",
+        "3",
         "block",
         "90",
-        rows[1]["first_seen_at"],
-        rows[1]["last_seen_at"],
+        "level>=5:10",
+        "v1",
         "BV1",
     ]
-    assert by_uid[2][1] == "uncertain"
-    assert by_uid[2][2] == "50"
-    assert by_uid[2][5] == "BVx;BVy"
+    assert by_uid[2][3] == "uncertain"
+    assert by_uid[2][4] == "50"
+    assert by_uid[2][7] == "BVx;BVy"
 
 
 # ---------- Canonical ----------

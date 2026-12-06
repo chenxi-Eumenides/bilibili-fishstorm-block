@@ -801,8 +801,12 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
     now = utcnow()
     rows = conn.execute(
         """
-        SELECT a.uid, a.latest_name AS name, a.first_seen_at, a.last_seen_at,
+        SELECT a.uid, a.latest_name AS name, a.latest_level AS level,
+               a.latest_signature AS signature,
+               a.first_seen_at, a.last_seen_at,
                v.score AS v_score, v.verdict AS v_verdict,
+               v.matched_json AS v_matched, v.rule_version AS v_rule_version,
+               v.computed_at AS v_computed_at,
                m.decision AS m_decision, m.expires_at AS m_expires_at
         FROM accounts a
         LEFT JOIN verdicts v ON v.uid = a.uid AND v.rule_version = ?
@@ -825,13 +829,22 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
         if verdict is None:
             # 覆盖已过期且没有该版本的自动判定：没有可导出的依据，跳过
             continue
+        try:
+            matched = json.loads(row["v_matched"]) if row["v_matched"] else []
+        except (TypeError, ValueError):
+            matched = []
         uids.append(int(row["uid"]))
         out.append(
             {
                 "uid": int(row["uid"]),
                 "name": row["name"] or "",
+                "level": int(row["level"]) if row["level"] is not None else None,
+                "signature": row["signature"] or "",
                 "verdict": verdict,
                 "score": int(row["v_score"]) if row["v_score"] is not None else 0,
+                "matched": matched,
+                "rule_version": row["v_rule_version"] or rule_version,
+                "computed_at": row["v_computed_at"] or "",
                 "first_seen_at": row["first_seen_at"],
                 "last_seen_at": row["last_seen_at"],
                 "source_bvids": [],  # 下方统一聚合
@@ -873,8 +886,13 @@ def export_rows(conn: sqlite3.Connection, rule_version: str) -> list[dict]:
         archived_rows[uid] = {
             "uid": uid,
             "name": "",
+            "level": None,
+            "signature": "",
             "verdict": "block",
             "score": 0,
+            "matched": [],
+            "rule_version": rule_version,
+            "computed_at": "",
             "first_seen_at": "",
             "last_seen_at": "",
             "source_bvids": [],

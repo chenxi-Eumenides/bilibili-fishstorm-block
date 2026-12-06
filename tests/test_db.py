@@ -803,8 +803,13 @@ def test_export_rows_blocked_uid_archive(conn: sqlite3.Connection) -> None:
     assert by_uid[20] == {
         "uid": 20,
         "name": "",
+        "level": None,
+        "signature": "",
         "verdict": "block",
         "score": 0,
+        "matched": [],
+        "rule_version": RULE_VERSION,
+        "computed_at": "",
         "first_seen_at": "",
         "last_seen_at": "",
         "source_bvids": [],

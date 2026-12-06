@@ -29,8 +29,9 @@
 | 文件 | 说明 |
 |---|---|
 | `piliplus_blocklist_YYYY-MM-DD.json` | 全量 UID，PiliPlus 本地黑名单直接导入 |
-| `biliblock_blocklist_YYYY-MM-DD.csv` | CSV，便于审阅或其他工具 |
+| `biliblock_blocklist_YYYY-MM-DD.csv` | 账号级 CSV（UID/昵称/等级/判定/命中规则等） |
 | `bilimiao_blocklist_YYYY-MM-DD.txt` | Bilimiao 屏蔽设置备份（纯文本） |
+| `biliblock_blocklist_YYYY-MM-DD_comments.csv` | 评论级全信息 CSV，一条评论一行 |
 
 名单只包含 UID 与聚合信息，不包含昵称、签名、评论原文。导入前请自行复核。
 

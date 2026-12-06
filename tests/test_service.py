@@ -49,7 +49,9 @@ def _collection(bvid: str) -> VideoCollection:
 def test_registry_has_builtins() -> None:
     assert "bilibili" in collector_names()
     assert "rules" in scorer_names()
-    assert {"piliplus", "csv", "canonical"} <= set(exporter_names())
+    assert {"piliplus", "csv", "csv-comments", "bilimiao", "canonical"} <= set(
+        exporter_names()
+    )
 
 
 def test_end_to_end_service(tmp_path: Path) -> None:
@@ -235,3 +237,37 @@ def test_new_selected_uses_utc_day_boundary(tmp_path: Path) -> None:
     assert exported["selected"] == 1
     assert exported["new_selected"] == 0
     assert json.loads(Path(exported["files"]["piliplus-new"]).read_text()) == []
+
+
+def test_csv_comments_one_row_per_comment(tmp_path: Path) -> None:
+    """评论级 CSV 一条评论一行，并带账号/判定/视频信息。"""
+    conn = connect(tmp_path / "t.sqlite3")
+    ruleset = load_rules("config/rules.yaml")
+    collector = FakeCollector({"BVc": _collection("BVc")})
+    repo.start_run(conn, run_id="r-c", mode="anonymous", rule_version=ruleset.version)
+    collect_videos(conn, run_id="r-c", collector=collector, bvids=["BVc"])
+    score_accounts(conn, scorer=RuleScorer(ruleset))
+
+    exported = export_all(
+        conn,
+        rule_version=ruleset.version,
+        outdir=tmp_path / "dist",
+        formats=["csv", "csv-comments"],
+    )
+    import csv as _csv
+    import io as _io
+
+    comment_csv = Path(exported["files"]["csv-comments"]).read_text(encoding="utf-8")
+    parsed = list(_csv.reader(_io.StringIO(comment_csv, newline="")))
+    header, body = parsed[0], parsed[1:]
+    assert header[0] == "uid"
+    assert "comment_text" in header
+    assert "matched" in header
+    assert "override_reason" in header
+    # 只有 block 的 1001 有一条评论；pass 的 1002 不在导出名单
+    assert len(body) == 1
+    row = dict(zip(header, body[0], strict=True))
+    assert row["uid"] == "1001"
+    assert row["comment_text"] == "「这话不对」"
+    assert row["bvid"] == "BVc"
+    assert row["verdict"] == "block"

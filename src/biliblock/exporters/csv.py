@@ -11,7 +11,35 @@ import io
 from collections.abc import Mapping, Sequence
 
 # 固定表头，与数据契约字段一一对应
-_HEADER = ("uid", "verdict", "score", "first_seen_at", "last_seen_at", "source_bvids")
+_HEADER = (
+    "uid",
+    "name",
+    "level",
+    "verdict",
+    "score",
+    "matched",
+    "rule_version",
+    "source_bvids",
+)
+
+
+def _matched_text(matched: object) -> str:
+    """把 matched 规则列表转成 ``id:weight;id:weight`` 文本。"""
+    if not matched:
+        return ""
+    if isinstance(matched, str):
+        return matched
+    if not isinstance(matched, (list, tuple)):
+        return ""
+    parts: list[str] = []
+    for item in matched:
+        if isinstance(item, Mapping):
+            rid = item.get("id", "")
+            weight = item.get("weight")
+            parts.append(f"{rid}:{weight}" if weight is not None else str(rid))
+        else:
+            parts.append(str(item))
+    return ";".join(parts)
 
 
 def format_csv(rows: Sequence[Mapping]) -> bytes:
@@ -29,10 +57,12 @@ def format_csv(rows: Sequence[Mapping]) -> bytes:
         writer.writerow(
             (
                 row["uid"],
+                row.get("name", ""),
+                "" if row.get("level") is None else row["level"],
                 row["verdict"],
                 row["score"],
-                row["first_seen_at"],
-                row["last_seen_at"],
+                _matched_text(row.get("matched")),
+                row.get("rule_version", ""),
                 ";".join(row["source_bvids"]),
             )
         )

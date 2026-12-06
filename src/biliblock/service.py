@@ -193,6 +193,7 @@ def export_all(
             generated_at=generated_at,
             rule_version=rule_version,
             new_rows=new_rows,
+            conn=conn,
         )
         path = out / exporter_filename(spec, date=export_date)
         path.write_bytes(payload)

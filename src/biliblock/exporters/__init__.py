@@ -10,9 +10,16 @@ from ..registry import register_exporter
 from .bilimiao import format_bilimiao as _format_bilimiao
 from .canonical import format_canonical as _format_canonical
 from .csv import format_csv as _format_csv
+from .csv_comments import format_csv_comments as _format_csv_comments
 from .piliplus import format_piliplus as _format_piliplus
 
-__all__ = ["format_bilimiao", "format_canonical", "format_csv", "format_piliplus"]
+__all__ = [
+    "format_bilimiao",
+    "format_canonical",
+    "format_csv",
+    "format_csv_comments",
+    "format_piliplus",
+]
 
 
 @register_exporter("piliplus", software="piliplus", extension=".json")
@@ -33,6 +40,12 @@ def export_csv(rows, **_kwargs) -> bytes:
     return _format_csv(rows)
 
 
+@register_exporter("csv-comments", software="biliblock", extension=".csv", suffix="_comments")
+def export_csv_comments(rows, *, conn=None, rule_version, **_kwargs) -> bytes:
+    """评论级全信息 CSV：一条评论一行。"""
+    return _format_csv_comments(rows, conn=conn, rule_version=rule_version)
+
+
 @register_exporter("canonical", software="biliblock", extension=".json")
 def export_canonical(rows, *, generated_at: str, rule_version: str, **_kwargs) -> bytes:
     """canonical JSON：带 schema 版本与规则版本，供扩展格式使用。"""
@@ -49,4 +62,5 @@ def export_piliplus_new(rows, *, new_rows=None, **_kwargs) -> bytes:
 format_bilimiao = _format_bilimiao
 format_canonical = _format_canonical
 format_csv = _format_csv
+format_csv_comments = _format_csv_comments
 format_piliplus = _format_piliplus
