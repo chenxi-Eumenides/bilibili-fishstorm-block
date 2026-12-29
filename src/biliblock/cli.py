@@ -5,13 +5,23 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import repository as repo
-from .collector import BiliClient, fetch_popular
+from .collector import (
+    ACTIVE_RANKING_RIDS,
+    RANKING_RID_ALIASES,
+    BiliClient,
+    fetch_popular,
+    fetch_ranking,
+    filter_videos,
+    parse_rid,
+    select_popular_daily,
+)
 from .collector.bilibili import BilibiliCollector  # noqa: F401  触发采集器注册
 from .db import connect
 from .registry import collector_names, exporter_names, get_collector, scorer_names
@@ -174,25 +184,83 @@ def _run_collect(args, conn, ruleset) -> tuple[int, dict]:
     return (0 if not failed else 1), summary
 
 
+def _split_csv(values: list[str] | str | None) -> list[str]:
+    """把逗号分隔字符串或重复参数展开成去空白的 token 列表。"""
+    if values is None:
+        return []
+    raw_values = [values] if isinstance(values, str) else values
+    tokens: list[str] = []
+    for value in raw_values:
+        tokens.extend(part.strip() for part in value.split(",") if part.strip())
+    return tokens
+
+
+def _parse_int_list(values: list[str] | str | None, *, label: str) -> list[int]:
+    """解析逗号分隔整数列表；非法 token 抛 SystemExit 并给出参数名。"""
+    numbers: list[int] = []
+    for token in _split_csv(values):
+        try:
+            numbers.append(int(token))
+        except ValueError as exc:
+            raise SystemExit(f"--{label} 需要逗号分隔的整数，收到 {token!r}") from exc
+    return numbers
+
+
+def _parse_rid_list(values: list[str] | str | None, *, label: str) -> list[int]:
+    """解析逗号分隔的 rid 列表（数字或别名）；非法 token 抛 SystemExit。"""
+    rids: list[int] = []
+    for token in _split_csv(values):
+        try:
+            rids.append(parse_rid(token))
+        except ValueError as exc:
+            aliases = ", ".join(sorted(RANKING_RID_ALIASES))
+            raise SystemExit(
+                f"--{label} 无效的分区 rid: {token!r}（可用别名: {aliases}）"
+            ) from exc
+    return rids
+
+
 def cmd_discover(args) -> int:
     """发现热门视频并入队（只登记，不采集）。"""
+    if args.source not in ("popular", "ranking"):
+        raise SystemExit(
+            f"未知发现源: {args.source}（当前支持 popular / ranking）"
+        )
+    pids_v2 = _parse_int_list(args.pid_v2, label="pid-v2") or None
+    tids_v2 = _parse_int_list(args.tid_v2, label="tid-v2") or None
+    rids: list[int] = []
+    if args.source == "ranking":
+        rids = _parse_rid_list(args.rid, label="rid")
+        if not rids:
+            raise SystemExit("--source ranking 必须指定 --rid（数字或别名，如 1010 或 knowledge）")
     conn, _ruleset = _open(args)
-    if args.source != "popular":
-        conn.close()
-        raise SystemExit(f"未知发现源: {args.source}（当前支持 popular）")
     policy = load_risk_policy(args.risk)
 
     def progress(text: str) -> None:
         print(f"  {text}", file=sys.stderr)
 
     with GuardedClient(BiliClient(), policy) as client:
-        videos = fetch_popular(
-            client,
-            max_pages=args.max_pages,
-            ps=args.ps,
-            sleep=0.0,
-            progress=progress,
-        )
+        if args.source == "ranking":
+            videos = fetch_ranking(
+                client,
+                rids=rids,
+                limit=args.limit,
+                pids_v2=pids_v2,
+                tids_v2=tids_v2,
+                sleep=0.0,
+                progress=progress,
+            )
+        else:
+            videos = fetch_popular(
+                client,
+                max_pages=args.max_pages,
+                ps=args.ps,
+                sleep=0.0,
+                progress=progress,
+            )
+            videos = filter_videos(videos, pids_v2=pids_v2, tids_v2=tids_v2)
+            if args.limit is not None and args.limit > 0:
+                videos = videos[: args.limit]
     result = register_discovered(conn, videos, source=args.source)
     print(json.dumps(result, ensure_ascii=False))
     conn.close()
@@ -376,23 +444,85 @@ def cmd_enqueue(args) -> int:
     return 0
 
 
+def _queued_bvids(conn, videos) -> list[str]:
+    """按给定顺序返回状态仍为 queued 的 bvid（去重），跳过已 complete/partial/failed 等的视频。"""
+    result: list[str] = []
+    seen: set[str] = set()
+    for video in videos:
+        bvid = video.bvid
+        if bvid in seen:
+            continue
+        seen.add(bvid)
+        row = repo.get_video(conn, bvid)
+        if row is not None and row.get("status") == "queued":
+            result.append(bvid)
+    return result
+
+
 def cmd_daily(args) -> int:
-    """每日流水线：发现热门 → 续跑未完成 → 50 Issue + 50 热门 → 评分 → 导出。"""
+    """每日流水线：发现热门/分区热榜 → 续跑未完成 → 按配额取新视频 → 评分 → 导出。"""
     conn, ruleset = _open(args)
     policy = load_risk_policy(args.risk)
     conn.commit()
 
-    # 1. 热门发现（默认 1 页 50 条）
-    discovered = {"total": 0, "new": 0}
-    if not args.skip_discover:
-        with GuardedClient(BiliClient(), policy) as client:
-            videos = fetch_popular(
-                client, max_pages=args.popular_pages, ps=20, sleep=0.0,
-                progress=lambda text: print(f"  {text}", file=sys.stderr),
-            )
-        discovered = register_discovered(conn, videos, source="popular")
+    def progress(text: str) -> None:
+        print(f"  {text}", file=sys.stderr)
 
-    # 2. 取队列：未完成的全部续跑，不占 100 名额；新视频按来源各 50
+    ranking_rids = _parse_rid_list(args.ranking_rids, label="ranking-rids")
+    ranking_pids_v2 = _parse_int_list(args.ranking_pids_v2, label="ranking-pids-v2") or None
+    ranking_tids_v2 = _parse_int_list(args.ranking_tids_v2, label="ranking-tids-v2") or None
+    if args.ranking_random_count > 0:
+        candidates = [rid for rid in ACTIVE_RANKING_RIDS if rid not in ranking_rids]
+        count = min(args.ranking_random_count, len(candidates))
+        picked = random.sample(candidates, count)
+        if picked:
+            ranking_rids = [*ranking_rids, *picked]
+            progress(f"ranking random rids: {','.join(str(r) for r in picked)}")
+
+    # 1. 热门发现（前 20 全选 + 后段仅 1011 至多 10 条）+ 可选分区热榜（1011 过滤后至多 20 条）
+    discovered = {"total": 0, "new": 0}
+    discovered_ranking = {"total": 0, "new": 0}
+    selected_popular: list = []
+    selected_ranking: list = []
+    if not args.skip_discover:
+        need_popular = args.popular_pages > 0
+        if need_popular or ranking_rids:
+            with GuardedClient(BiliClient(), policy) as client:
+                if need_popular:
+                    raw_popular = fetch_popular(
+                        client, max_pages=args.popular_pages, ps=50, sleep=0.0,
+                        progress=progress,
+                    )
+                    candidates_popular = select_popular_daily(raw_popular)
+                    selected_popular = candidates_popular[: max(0, args.popular_limit)]
+                    progress(
+                        f"popular selected: {len(selected_popular)}/{len(raw_popular)}"
+                    )
+                    discovered = register_discovered(
+                        conn, selected_popular, source="popular"
+                    )
+                if ranking_rids:
+                    fetch_limit = args.ranking_count or None
+                    if args.ranking_limit > 0 and (
+                        fetch_limit is None or args.ranking_limit < fetch_limit
+                    ):
+                        fetch_limit = args.ranking_limit
+                    selected_ranking = fetch_ranking(
+                        client,
+                        rids=ranking_rids,
+                        limit=fetch_limit,
+                        pids_v2=ranking_pids_v2,
+                        tids_v2=ranking_tids_v2,
+                        sleep=0.0,
+                        progress=progress,
+                    )
+                    if args.ranking_limit > 0:
+                        selected_ranking = selected_ranking[: args.ranking_limit]
+                    discovered_ranking = register_discovered(
+                        conn, selected_ranking, source="ranking"
+                    )
+
+    # 2. 取队列：未完成的全部续跑，不占新视频名额；新视频按来源各自配额
     resumable = [row["bvid"] for row in repo.list_resumable_videos(conn)]
     issue_queue = [
         row["bvid"]
@@ -401,22 +531,20 @@ def cmd_daily(args) -> int:
             statuses=("queued",), sources=("issue",),
         )
     ]
-    popular_queue = [
-        row["bvid"]
-        for row in repo.list_due_videos(
-            conn, min_interval_hours=0, limit=args.popular_limit,
-            statuses=("queued",), sources=("popular",),
-        )
-    ]
-    bvids = list(dict.fromkeys(resumable + issue_queue + popular_queue))
+    popular_queue = _queued_bvids(conn, selected_popular)
+    ranking_queue = _queued_bvids(conn, selected_ranking)
+    bvids = list(dict.fromkeys(resumable + issue_queue + popular_queue + ranking_queue))
 
     summary: dict = {
         "run_id": None,
         "discovered": discovered,
+        "discovered_ranking": discovered_ranking,
+        "ranking_rids": ranking_rids,
         "queue": {
             "resumable": len(resumable),
             "issue": len(issue_queue),
             "popular": len(popular_queue),
+            "ranking": len(ranking_queue),
             "total": len(bvids),
         },
         "issue_updates": [],
@@ -560,9 +688,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("discover", help="发现热门视频并入队（只登记，不采集）")
-    p.add_argument("--source", default="popular", help="发现源，当前支持 popular")
+    p.add_argument("--source", default="popular", help="发现源：popular（默认）或 ranking")
     p.add_argument("--max-pages", type=int, default=1, help="最多翻几页（默认 1 页 = 50 条）")
     p.add_argument("--ps", type=int, default=20, help="每页条数，默认 20，上限 50")
+    p.add_argument(
+        "--rid",
+        action="append",
+        default=[],
+        help="分区 rid 或别名（可重复，也可逗号分隔；仅 --source ranking 使用）",
+    )
+    p.add_argument("--limit", type=int, default=None, help="最多登记前 N 条；默认不截断")
+    p.add_argument("--pid-v2", default="", help="逗号分隔 pid_v2 白名单过滤（如 1011）")
+    p.add_argument("--tid-v2", default="", help="逗号分隔 tidv2 白名单过滤（如 2096,2097）")
     p.set_defaults(func=cmd_discover)
 
     p = sub.add_parser("enqueue", help="登记 Issue/手工提交的 BV（不访问 B 站）")
@@ -576,7 +713,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("daily", help="每日流水线：热门 + 队列 + 续跑 + 评分 + 导出")
     p.add_argument("--popular-pages", type=int, default=1)
     p.add_argument("--issue-limit", type=int, default=30)
-    p.add_argument("--popular-limit", type=int, default=20)
+    p.add_argument("--popular-limit", type=int, default=30)
+    p.add_argument(
+        "--ranking-rids",
+        default="",
+        help="逗号分隔分区 rid 或别名（如 1010,1012 或 knowledge,tech）；留空不执行分区发现",
+    )
+    p.add_argument(
+        "--ranking-random-count",
+        type=int,
+        default=0,
+        help="从其余活跃 UGC 排行榜分区随机再抽 N 个（默认 0）",
+    )
+    p.add_argument(
+        "--ranking-count", type=int, default=20, help="分区发现最多入队条数，0=不截断"
+    )
+    p.add_argument(
+        "--ranking-limit", type=int, default=20, help="本次每日流水线最多消费分区热榜视频数"
+    )
+    p.add_argument("--ranking-pids-v2", default="", help="可选，按 pid_v2 过滤分区发现（如 1011）")
+    p.add_argument("--ranking-tids-v2", default="", help="可选，按 tidv2 过滤分区发现")
     p.add_argument("--skip-discover", action="store_true", help="跳过热门发现（测试用）")
     p.add_argument("--outdir", default="dist")
     p.add_argument("--formats", default="piliplus,csv,bilimiao")

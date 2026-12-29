@@ -12,10 +12,25 @@ on:
         default: "1"
       popular_limit:
         description: "本次处理热门视频上限"
-        default: "20"
+        default: "30"
       issue_limit:
         description: "本次处理 Issue 视频上限"
         default: "30"
+      ranking_rids:
+        description: "分区热榜 rid，逗号分隔如 1010,1012（留空不启用）"
+        default: "1010,1012"
+      ranking_random_count:
+        description: "从其余活跃分区随机追加数量（默认 2）"
+        default: "2"
+      ranking_count:
+        description: "分区热榜筛选后入队上限，0=不截断"
+        default: "20"
+      ranking_limit:
+        description: "本次处理分区热榜视频上限"
+        default: "20"
+      ranking_pids_v2:
+        description: "可选按新分区 pid_v2 过滤，如 1011（留空不过滤）"
+        default: "1011"
 
 permissions:
   contents: write
@@ -97,16 +112,29 @@ jobs:
         env:
           DB_PATH: ${{ runner.temp }}/data/state/biliblock.sqlite3
           POPULAR_PAGES: ${{ inputs.popular_pages || '1' }}
-          POPULAR_LIMIT: ${{ inputs.popular_limit || '20' }}
+          POPULAR_LIMIT: ${{ inputs.popular_limit || '30' }}
           ISSUE_LIMIT: ${{ inputs.issue_limit || '30' }}
+          RANKING_RIDS: ${{ inputs.ranking_rids || '1010,1012' }}
+          RANKING_RANDOM_COUNT: ${{ inputs.ranking_random_count || '2' }}
+          RANKING_COUNT: ${{ inputs.ranking_count || '20' }}
+          RANKING_LIMIT: ${{ inputs.ranking_limit || '20' }}
+          RANKING_PIDS_V2: ${{ inputs.ranking_pids_v2 || '1011' }}
         run: |
           set -euo pipefail
-          # 每天 50 个视频（热门 20 + Issue 30）；单视频 2 页主评论 + 每楼 10 页。
+          # 新视频最多 80 个：popular 前 20 全选 + 后 30 中 1011 至多 10 + 分区 AI 热榜（1010/1012+随机2分区）至多 20 + Issue 至多 30。
           # 预算 6000/次，超出会停止批次并顺延到次日。失败视频不会导致命令非 0 退出。
+          extra=()
+          if [ -n "${RANKING_RIDS:-}" ] || [ "${RANKING_RANDOM_COUNT:-0}" != "0" ]; then
+            extra+=(--ranking-rids "$RANKING_RIDS" --ranking-random-count "$RANKING_RANDOM_COUNT" --ranking-count "$RANKING_COUNT" --ranking-limit "$RANKING_LIMIT")
+            if [ -n "${RANKING_PIDS_V2:-}" ]; then
+              extra+=(--ranking-pids-v2 "$RANKING_PIDS_V2")
+            fi
+          fi
           uv run python -m biliblock --db "$DB_PATH" daily \
             --popular-pages "$POPULAR_PAGES" \
             --issue-limit "$ISSUE_LIMIT" \
             --popular-limit "$POPULAR_LIMIT" \
+            "${extra[@]}" \
             --max-main-pages 2 --max-reply-pages 10 \
             --outdir "$RUNNER_TEMP/dist" \
             --formats piliplus,csv,bilimiao \
@@ -120,6 +148,8 @@ jobs:
             echo
             echo "### 本次运行"
             echo "- 热门新发现：$(jq -r '.discovered.new // 0' /tmp/daily.json)"
+            echo "- 分区热榜新发现：$(jq -r '.discovered_ranking.new // 0' /tmp/daily.json)"
+            echo "- 分区热榜本次 rid：$(jq -r '.ranking_rids // [] | join(",")' /tmp/daily.json)"
             echo "- 队列总量：$(jq -r '.queue.total // 0' /tmp/daily.json)"
             echo "- 请求预算已用：$(jq -r '.requests // 0' /tmp/daily.json)"
             echo "- 失败视频：$(jq -r '.failed // 0' /tmp/daily.json)"
